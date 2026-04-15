@@ -1,0 +1,52 @@
+
+storage:
+  # Carpeta donde se almacenan los highlights en formato local (JSON, Markdown...)
+  highlights_dir: "~/Documents/Mindshelf/Highlights"
+
+  # Carpeta donde se guardan los bookmarks
+  bookmarks_dir: "~/Documents/Mindshelf/Bookmarks"
+
+  # Carpeta para respaldos automáticos
+  backups_dir: "~/.mindshelf/backups"
+
+  # Ruta absoluta (o relativa) a la base de datos embebida SQLite
+  db_path: "~/.mindshelf/mindshelf.db"
+
+  # Carpeta opcional para guardar los archivos originales (PDF, EPUB, HTML...)
+  raw_sources_dir: "~/Documents/Mindshelf/Raw"
+
+preferences:
+  # Idioma de la aplicación
+  language: "en"
+
+  # Tema visual de la interfaz (si aplica)
+  theme: "dark"
+
+  # Editor por defecto para abrir los archivos si se desea editar
+  default_editor: "nvim"
+
+  # Extensión preferida para exportar los highlights
+  export_format: "markdown"
+
+sync:
+  # ¿Está habilitada la sincronización?
+  enabled: false
+
+  # Tipo de proveedor si se habilita la sincronización (dropbox, drive, s3...)
+  provider: "none"
+
+  # Ruta remota o ID de la carpeta remota (dependerá del proveedor)
+  remote_path: null
+
+  # Frecuencia de sincronización en minutos (si está activa)
+  interval_minutes: 30
+
+advanced:
+  # Logging para debug
+  debug_mode: true
+
+  # Nivel de verbosidad (info, warning, error, debug)
+  log_level: "info"
+
+  # Permite extensiones experimentales de la app
+  experimental_features: false

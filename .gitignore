@@ -1,0 +1,6 @@
+/target
+sample/
+samples/
+.DS_Store
+fixtures/
+apps/atlas-tauri/src-tauri/gen/

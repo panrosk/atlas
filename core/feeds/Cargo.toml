@@ -1,0 +1,22 @@
+[package]
+name = "feeds"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+abf = { path = "../abf" }
+shared = { path = "../shared", features = ["html"] }
+web-extraction = { path = "../web-extraction" }
+url = "2"
+anyhow = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rss = "2.0"
+atom_syndication = "0.12"
+scraper = { workspace = true }
+sqlx = { workspace = true }
+uuid = { workspace = true }
+async-trait = { workspace = true }

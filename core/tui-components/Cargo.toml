@@ -1,0 +1,12 @@
+[package]
+name = "tui-components"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ratatui.workspace = true
+crossterm.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+async-trait.workspace = true
+anyhow.workspace = true
+arboard.workspace = true

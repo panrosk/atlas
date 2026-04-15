@@ -1,0 +1,30 @@
+[package]
+name = "shared"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["html"]
+html = []
+docx = []
+pdf = ["pdf-text"]
+pdf-text = ["pdf-extract"]
+pdf-ocr = ["pdf", "pdf-text", "leptess", "pdfium-render", "image"]
+xlsx = []
+rss = []
+
+[dependencies]
+serde.workspace = true
+serde_yml.workspace = true
+serde_json.workspace = true
+scraper.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+home = "0.5.11"
+
+pdf-extract = { version = "0.7", optional = true }
+leptess = { version = "0.14", optional = true }
+pdfium-render = { version = "0.8", optional = true }
+image = { workspace = true, optional = true }

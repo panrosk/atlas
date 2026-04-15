@@ -1,0 +1,29 @@
+[workspace]
+members = ["core/highlights", "core/shared", "core/datasources", "apps/*", "core/books", "core/tui-components", "core/plugins", "core/abf", "core/feeds", "core/bookmarks", "core/web-extraction", "core/agent", "apps/desktop", "core/devices"]
+
+exclude = ["apps/scripts", "apps/.claude" ]
+resolver = "2"
+
+[workspace.dependencies]
+uuid = { version = "1", features = ["v4","serde"] }
+anyhow = "1.0.98"
+tokio = { version = "1.46.1", features = ["full"] }
+async-trait = "0.1.88"
+serde = {version = "1.0.219",features = ["derive"]}
+serde_yml = "0.0.12"
+serde_json = "1.0.140"
+sqlx = { version = "0.8.6", features = [ "runtime-tokio" ,"sqlite", "migrate"] }
+scraper = "0.23.1"
+thiserror = "2.0.17"
+chrono = { version = "0.4", features = ["serde"] }
+ratatui = "0.30"
+crossterm = "0.28"
+ratatui-image = { version = "10.0", default-features = false, features = ["crossterm"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif"] }
+arboard = "3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+iced = { version = "0.14.0", features = ["image", "tokio", "markdown", "canvas"] }
+reqwest = { version = "0.12", features = ["json"] }
+rand = "0.8"
+getrandom = { version = "0.2", features = ["js"] }

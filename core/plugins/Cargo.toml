@@ -1,0 +1,22 @@
+[package]
+name = "plugins"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mlua = { version = "0.11", features = ["lua54", "async", "serialize", "vendored"] }
+reqwest = { version = "0.12", features = ["json"] }
+urlencoding = "2.1"
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+sqlx = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+books = { path = "../books" }
+
+[dev-dependencies]
+tempfile = "3.15"

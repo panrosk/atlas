@@ -1,0 +1,1 @@
+Atlas is a local-first reading companion — it manages book highlights, lets you read EPUBs and feeds, and keeps everything in a local SQLite database with no account required. It runs as a CLI, a terminal UI, and a desktop app (Iced). Built with AI-assisted development. See [AGENTS.md](AGENTS.md) for codebase and contributor context.

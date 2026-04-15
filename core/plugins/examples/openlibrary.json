@@ -1,0 +1,20 @@
+{
+  "id": "openlibrary",
+  "name": "OpenLibrary Metadata & Covers",
+  "version": "1.0.0",
+  "minAtlasVersion": "0.1.0",
+  "description": "Fetch book metadata and cover images from OpenLibrary.org",
+  "author": "Atlas Plugins",
+  "repo": "atlas-book/openlibrary-plugin",
+  "category": "metadata",
+  "permissions": {
+    "network": true,
+    "allowedDomains": [
+      "openlibrary.org",
+      "covers.openlibrary.org"
+    ]
+  },
+  "requires": {
+    "runtime": ["http", "json"]
+  }
+}

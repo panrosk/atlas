@@ -1,0 +1,42 @@
+[package]
+name = "atlas"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = { version = "4.5.53", features = ["derive"] }
+anyhow.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+shared = { path = "../../core/shared" }
+highlights = { path = "../../core/highlights" }
+datasources = { path = "../../core/datasources" }
+books = { path = "../../core/books" }
+abf = { path = "../../core/abf" }
+feeds = { path = "../../core/feeds" }
+bookmarks = { path = "../../core/bookmarks" }
+tui-components = { path = "../../core/tui-components" }
+agent = { path = "../../core/agent" }
+plugins = { path = "../../core/plugins" }
+devices = { path = "../../core/devices" }
+yoagent = "0.7"
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+inquire = "0.9.1"
+strum = "0.27.2"
+fantoccini = "0.22.0"
+serde.workspace = true
+serde_json.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+ratatui-image.workspace = true
+image.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+dirs = "6"
+
+[features]
+default = []
+pdf-reader = ["books/pdf-reader"]
+ocr-tesseract = ["books/ocr-tesseract", "pdf-reader"]

@@ -1,0 +1,17 @@
+[package]
+name = "datasources"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+uuid = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+strum = "0.27.2"
+strum_macros = "0.27.2"
+
+[dev-dependencies]
+tokio = { workspace = true }
