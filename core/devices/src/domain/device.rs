@@ -25,10 +25,29 @@ pub enum DeviceType {
 impl DeviceType {
     pub fn from_vendor_product(vendor_id: u16, product_id: u16) -> Self {
         match (vendor_id, product_id) {
+            // Basic Kindle
             (0x1949, 0x0001) => DeviceType::Kindle,
+            // Kindle Paperwhite generations
             (0x1949, 0x0002 | 0x0004 | 0x0006 | 0x0324) => DeviceType::KindlePaperwhite,
-            (0x1949, 0x0003) => DeviceType::KindleFire,
-            (0x1949, _) => DeviceType::KindlePaperwhite, // catch-all for newer Kindle models
+            // Kindle Fire / Fire tablets
+            (0x1949, 0x0003 | 0x0012) => DeviceType::KindleFire,
+            // Kindle Voyage
+            (0x1949, 0x0005) => DeviceType::KindleVoyage,
+            // Kindle Oasis generations
+            (0x1949, 0x0007 | 0x0009 | 0x000A) => DeviceType::KindleOasis,
+            // Kindle Scribe
+            (0x1949, 0x0401 | 0x0402) => DeviceType::KindleScribe,
+            // Other Amazon vendor devices — assume basic Kindle
+            (0x1949, _) => DeviceType::Kindle,
+            // Kobo devices (vendor 0x2237)
+            (0x2237, 0x4161) => DeviceType::KoboClara,
+            (0x2237, 0x4163) => DeviceType::KoboLibra,
+            (0x2237, 0x4177) => DeviceType::KoboElipsa,
+            (0x2237, _) => DeviceType::Kobo,
+            // Barnes & Noble Nook (vendor 0x2080)
+            (0x2080, _) => DeviceType::Nook,
+            // PocketBook (vendor 0x0525)
+            (0x0525, _) => DeviceType::PocketBook,
             _ => DeviceType::Other,
         }
     }
@@ -243,6 +262,38 @@ mod tests {
         assert_eq!(
             DeviceType::from_vendor_product(0x1949, 0x0003),
             DeviceType::KindleFire
+        );
+        assert_eq!(
+            DeviceType::from_vendor_product(0x1949, 0x0005),
+            DeviceType::KindleVoyage
+        );
+        assert_eq!(
+            DeviceType::from_vendor_product(0x1949, 0x0007),
+            DeviceType::KindleOasis
+        );
+        assert_eq!(
+            DeviceType::from_vendor_product(0x1949, 0x0401),
+            DeviceType::KindleScribe
+        );
+        assert_eq!(
+            DeviceType::from_vendor_product(0x1949, 0xFFFF),
+            DeviceType::Kindle
+        );
+        assert_eq!(
+            DeviceType::from_vendor_product(0x2237, 0x4161),
+            DeviceType::KoboClara
+        );
+        assert_eq!(
+            DeviceType::from_vendor_product(0x2237, 0x0001),
+            DeviceType::Kobo
+        );
+        assert_eq!(
+            DeviceType::from_vendor_product(0x2080, 0x0001),
+            DeviceType::Nook
+        );
+        assert_eq!(
+            DeviceType::from_vendor_product(0x0525, 0x0001),
+            DeviceType::PocketBook
         );
         assert_eq!(
             DeviceType::from_vendor_product(0x1234, 0x5678),

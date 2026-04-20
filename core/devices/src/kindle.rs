@@ -1,7 +1,21 @@
 use crate::device::{BookFormat, Device};
 
 pub const KINDLE_VENDOR_ID: u16 = 0x1949;
-pub const KINDLE_PRODUCT_IDS: &[u16] = &[0x0001, 0x0002, 0x0003, 0x0004, 0x0006, 0x0324];
+pub const KINDLE_PRODUCT_IDS: &[u16] = &[
+    0x0001, // Kindle (basic)
+    0x0002, // Kindle Paperwhite (gen 1)
+    0x0003, // Kindle Fire
+    0x0004, // Kindle Paperwhite (gen 2)
+    0x0005, // Kindle Voyage
+    0x0006, // Kindle Paperwhite (gen 3)
+    0x0007, // Kindle Oasis (gen 1)
+    0x0009, // Kindle Oasis (gen 2)
+    0x000A, // Kindle Oasis (gen 3)
+    0x0012, // Kindle Fire HD
+    0x0324, // Kindle Paperwhite (gen 5)
+    0x0401, // Kindle Scribe
+    0x0402, // Kindle Scribe (gen 2)
+];
 
 /// Returns true if the MTP device info looks like a Kindle.
 /// Checks USB VID/PID first, then falls back to manufacturer/model strings.

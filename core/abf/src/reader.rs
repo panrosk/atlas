@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use anyhow::{Context, Result};
+use unicode_width::UnicodeWidthChar;
 
 use crate::container::AbfHandle;
 use crate::manifest::TocEntry;
@@ -30,17 +31,22 @@ struct ChapterEntry {
     file: String,
 }
 
+const CONTENT_CACHE_CAPACITY: usize = 10;
+
 /// Stateful reader over an open ABF file.
 pub struct AbfReader {
     handle: AbfHandle,
     chapters: Vec<ChapterEntry>,
     file_sizes: Vec<(String, usize)>,
     current_index: usize,
+    /// Byte offset within the current chapter. Authoritative for save/restore.
+    /// When a page layout is active, `current_position` drives rendering; this
+    /// field is reset to 0 on chapter transitions.
     char_offset: usize,
     page_layout: Option<PageLayout>,
     current_position: usize,
     last_viewport: Option<(usize, usize)>,
-    /// In-memory cache: chapter index → markdown text. Avoids re-opening the ZIP.
+    /// In-memory cache: chapter index → markdown text. Capped at CONTENT_CACHE_CAPACITY.
     content_cache: std::collections::HashMap<usize, String>,
 }
 
@@ -128,10 +134,13 @@ impl AbfReader {
 
 fn restore_position(session: &ReadingSession, chapters: &[ChapterEntry]) -> (usize, usize) {
     if let Some(pos) = &session.position {
-        let idx = chapters.iter().position(|c| c.file == pos.file);
-        if let Some(i) = idx {
+        if let Some(i) = chapters.iter().position(|c| c.file == pos.file) {
             return (i, pos.char_offset);
         }
+        eprintln!(
+            "abf: saved position file '{}' not found; resetting to start",
+            pos.file
+        );
     }
     (0, 0)
 }
@@ -178,6 +187,7 @@ impl AbfReader {
         }
         let file = &self.chapters[idx].file;
         let text = self.handle.read_chapter(file)?;
+        evict_cache_if_needed(&mut self.content_cache, idx, CONTENT_CACHE_CAPACITY);
         self.content_cache.insert(idx, text.clone());
         Ok(text)
     }
@@ -247,9 +257,10 @@ impl AbfReader {
                 let boundaries = line_page_boundaries(&content, page_size, content_width);
                 let page_count = boundaries.len().max(1);
                 layout.cache_chapter(chapter_index, page_count);
-                self.content_cache.insert(chapter_index, content);
+                // Text is not retained — chapter_content() caches on demand
             }
         }
+        layout.rebuild_offsets();
 
         let local_page = self.char_offset / layout.page_size;
         let max_local = layout
@@ -258,7 +269,6 @@ impl AbfReader {
         let local_page = local_page.min(max_local);
 
         self.current_position = layout.global_pos(self.current_index, local_page);
-        self.char_offset = local_page * layout.page_size;
         self.page_layout = Some(layout);
     }
 }
@@ -279,15 +289,14 @@ impl AbfReader {
         }
 
         let new_pos = self.current_position + 1;
-        let (new_chapter, new_local) = layout.resolve(new_pos);
+        let (new_chapter, _new_local) = layout.resolve(new_pos);
 
         if new_chapter != self.current_index {
             self.current_index = new_chapter;
+            self.char_offset = 0;
         }
 
-        let page_size = layout.page_size;
         self.current_position = new_pos;
-        self.char_offset = new_local * page_size;
         true
     }
 
@@ -302,15 +311,14 @@ impl AbfReader {
         };
 
         let new_pos = self.current_position - 1;
-        let (new_chapter, new_local) = layout.resolve(new_pos);
+        let (new_chapter, _new_local) = layout.resolve(new_pos);
 
         if new_chapter != self.current_index {
             self.current_index = new_chapter;
+            self.char_offset = 0;
         }
 
-        let page_size = layout.page_size;
         self.current_position = new_pos;
-        self.char_offset = new_local * page_size;
         true
     }
 
@@ -321,12 +329,13 @@ impl AbfReader {
         };
 
         let global_pos = global_pos.min(layout.total_positions.saturating_sub(1));
-        let (new_chapter, new_local) = layout.resolve(global_pos);
-        let page_size = layout.page_size;
+        let (new_chapter, _new_local) = layout.resolve(global_pos);
 
+        if new_chapter != self.current_index {
+            self.char_offset = 0;
+        }
         self.current_index = new_chapter;
         self.current_position = global_pos;
-        self.char_offset = new_local * page_size;
     }
 
     pub fn next_chapter(&mut self) -> Result<bool> {
@@ -514,13 +523,19 @@ impl AbfReader {
         let current_file = &self.chapters[self.current_index].file;
         let progress = self.progress();
 
+        let existing_stats = self
+            .handle
+            .read_session()
+            .map(|s| s.stats)
+            .unwrap_or_default();
+
         let session = ReadingSession {
             position: Some(ReadingPosition {
                 file: current_file.clone(),
                 char_offset: self.char_offset,
                 progress,
             }),
-            stats: Default::default(),
+            stats: existing_stats,
         };
 
         self.handle.write_session(&session)
@@ -528,8 +543,22 @@ impl AbfReader {
 }
 
 // ============================================================================
-// UTF-8 helpers
+// Helpers
 // ============================================================================
+
+fn evict_cache_if_needed(
+    cache: &mut std::collections::HashMap<usize, String>,
+    current_index: usize,
+    cap: usize,
+) {
+    if cache.len() >= cap {
+        if let Some(&victim) = cache.keys().max_by_key(|&&k| {
+            (k as isize - current_index as isize).unsigned_abs()
+        }) {
+            cache.remove(&victim);
+        }
+    }
+}
 
 fn line_page_boundaries(content: &str, page_rows: usize, content_width: usize) -> Vec<usize> {
     let mut boundaries = vec![0usize];
@@ -539,11 +568,14 @@ fn line_page_boundaries(content: &str, page_rows: usize, content_width: usize) -
 
     for line in content.split_inclusive('\n') {
         let bare = line.trim_end_matches('\n');
-        let char_count = bare.chars().count();
-        let line_rows = if char_count == 0 {
+        let display_width: usize = bare
+            .chars()
+            .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
+            .sum();
+        let line_rows = if display_width == 0 {
             1
         } else {
-            (char_count + width - 1) / width
+            (display_width + width - 1) / width
         };
 
         if rows_used + line_rows > page_rows && rows_used > 0 {
@@ -556,4 +588,35 @@ fn line_page_boundaries(content: &str, page_rows: usize, content_width: usize) -
     }
 
     boundaries
+}
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_line_page_boundaries_cjk() {
+        // Each CJK char is 2 display columns wide.
+        // content_width=4 fits 2 CJK chars per row.
+        // page_rows=1: after 2 chars (4 cols) the next line starts a new page.
+        let content = "中中\n中中\n";
+        let boundaries = line_page_boundaries(content, 1, 4);
+        assert_eq!(boundaries.len(), 2, "should produce 2 page boundaries");
+        assert_eq!(boundaries[0], 0);
+        // "中中\n" is 7 bytes (3 bytes per CJK char × 2 + 1 newline)
+        assert_eq!(boundaries[1], 7);
+    }
+
+    #[test]
+    fn test_line_page_boundaries_ascii() {
+        // ASCII behaviour unchanged: each char is 1 column
+        let content = "hello\nworld\n";
+        // width=10 fits both lines on one page
+        let boundaries = line_page_boundaries(content, 2, 10);
+        assert_eq!(boundaries.len(), 1);
+    }
 }

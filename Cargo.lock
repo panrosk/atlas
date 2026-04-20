@@ -29,6 +29,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "unicode-width",
  "uuid",
  "zip 2.4.2",
 ]

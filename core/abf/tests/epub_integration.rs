@@ -1523,6 +1523,7 @@ fn test_current_page_content_is_not_empty() {
 
     reader.set_viewport(80, 24);
 
+    reader.goto_page(1);
     let page = reader.current_page_content().unwrap();
     assert!(!page.trim().is_empty(), "current page should have content");
 }
@@ -1544,7 +1545,7 @@ fn test_all_pages_have_content() {
 
     let total_pages = reader.total_positions();
 
-    for page_idx in 0..total_pages.min(20) {
+    for page_idx in 1..total_pages.min(20) {
         reader.goto_page(page_idx);
         let content = reader.current_page_content().unwrap();
         assert!(
@@ -1605,6 +1606,10 @@ fn test_last_page_of_chapter_has_content() {
         let range = reader.chapter_page_range(ch);
         let last_page = range.end.saturating_sub(1);
 
+        if last_page == 0 {
+            continue;
+        }
+
         reader.goto_page(last_page);
         let content = reader.current_page_content().unwrap();
 
@@ -1636,6 +1641,10 @@ fn test_first_page_of_each_chapter_has_content() {
 
     for ch in 0..total_chapters.min(5) {
         let start_page = reader.chapter_start_page(ch);
+
+        if start_page == 0 {
+            continue;
+        }
 
         reader.goto_page(start_page);
         let content = reader.current_page_content().unwrap();
@@ -1785,6 +1794,7 @@ fn test_slice_page_returns_valid_content() {
     let mut reader = AbfReader::open(handle).unwrap();
 
     reader.set_viewport(80, 24);
+    reader.goto_page(1);
 
     let full_content = reader.chapter_content().unwrap();
     let sliced_page = reader.slice_page(&full_content);

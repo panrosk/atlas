@@ -1,7 +1,12 @@
+use std::collections::HashSet;
+
+use books::domain::book::{BookMetadata, SourceType};
+use books::services::book::{CreateBookInput, ListBooksOptions};
 use clap::{Arg, ArgMatches, Command};
 use uuid::Uuid;
 
 use ::devices::detection::sync_connected_devices;
+use ::devices::file_ops::{list_kindle_books, pull_kindle_file};
 use ::devices::list_connected_devices;
 use ::devices::repository::{BookDeviceRepository, DeviceRepository};
 use ::devices::transfer::send_book_to_kindle;
@@ -239,6 +244,293 @@ impl Devices {
         }
     }
 
+    async fn cmd_files(ctx: AppContext, id: &str) {
+        let uuid = match Uuid::parse_str(id) {
+            Ok(u) => u,
+            Err(_) => {
+                eprintln!("Invalid device ID: {}", id);
+                return;
+            }
+        };
+
+        let device = match ctx.device_repo.get(uuid).await {
+            Ok(Some(d)) => d,
+            Ok(None) => {
+                eprintln!("Device not found: {}", id);
+                return;
+            }
+            Err(e) => {
+                eprintln!("Error fetching device: {}", e);
+                return;
+            }
+        };
+
+        let connected_devices = match list_connected_devices().await {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("Error scanning for connected devices: {}", e);
+                return;
+            }
+        };
+
+        let connected = connected_devices
+            .into_iter()
+            .find(|c| c.serial.as_deref() == device.serial_number.as_deref());
+
+        let connected = match connected {
+            Some(c) => c,
+            None => {
+                eprintln!(
+                    "Device '{}' is not currently connected. Please connect it and try again.",
+                    device.name
+                );
+                return;
+            }
+        };
+
+        let files = match list_kindle_books(&connected).await {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("Error listing files: {}", e);
+                return;
+            }
+        };
+
+        if files.is_empty() {
+            println!("No book files found on device '{}'.", device.name);
+            return;
+        }
+
+        // Get all books in atlas to cross-reference by filename
+        let atlas_filenames: HashSet<String> = match ctx
+            .book_service
+            .list_books(ListBooksOptions::default())
+            .await
+        {
+            Ok(books) => books
+                .iter()
+                .filter_map(|b| {
+                    b.metadata
+                        .file_path
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .map(|s| s.to_lowercase())
+                })
+                .collect(),
+            Err(e) => {
+                eprintln!("Warning: could not load atlas library: {}", e);
+                HashSet::new()
+            }
+        };
+
+        let mut missing = Vec::new();
+        let mut tracked = Vec::new();
+
+        for f in &files {
+            if atlas_filenames.contains(&f.filename.to_lowercase()) {
+                tracked.push(f);
+            } else {
+                missing.push(f);
+            }
+        }
+
+        println!("Files on '{}' ({}):\n", device.name, device.device_type);
+
+        if !missing.is_empty() {
+            println!("NOT in atlas ({}):", missing.len());
+            println!("{:<40} {:>12}", "Filename", "Size");
+            println!("{}", "-".repeat(54));
+            for f in &missing {
+                let size_str = if f.size >= 1_000_000 {
+                    format!("{:.1} MB", f.size as f64 / 1_000_000.0)
+                } else {
+                    format!("{:.1} KB", f.size as f64 / 1_000.0)
+                };
+                println!("{:<40} {:>12}", f.filename, size_str);
+            }
+            println!();
+        }
+
+        if !tracked.is_empty() {
+            println!("Already in atlas ({}):", tracked.len());
+            for f in &tracked {
+                println!("  {}", f.filename);
+            }
+            println!();
+        }
+
+        println!(
+            "{} file(s) on device, {} not in atlas.",
+            files.len(),
+            missing.len()
+        );
+    }
+
+    async fn cmd_pull(ctx: AppContext, device_id: &str, filename: &str, dest: &str) {
+        let uuid = match Uuid::parse_str(device_id) {
+            Ok(u) => u,
+            Err(_) => {
+                eprintln!("Invalid device ID: {}", device_id);
+                return;
+            }
+        };
+
+        let device = match ctx.device_repo.get(uuid).await {
+            Ok(Some(d)) => d,
+            Ok(None) => {
+                eprintln!("Device not found: {}", device_id);
+                return;
+            }
+            Err(e) => {
+                eprintln!("Error fetching device: {}", e);
+                return;
+            }
+        };
+
+        let connected_devices = match list_connected_devices().await {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("Error scanning for connected devices: {}", e);
+                return;
+            }
+        };
+
+        let connected = connected_devices
+            .into_iter()
+            .find(|c| c.serial.as_deref() == device.serial_number.as_deref());
+
+        let connected = match connected {
+            Some(c) => c,
+            None => {
+                eprintln!(
+                    "Device '{}' is not currently connected. Please connect it and try again.",
+                    device.name
+                );
+                return;
+            }
+        };
+
+        let files = match list_kindle_books(&connected).await {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("Error listing device files: {}", e);
+                return;
+            }
+        };
+
+        let file = files
+            .iter()
+            .find(|f| f.filename.eq_ignore_ascii_case(filename));
+
+        let file = match file {
+            Some(f) => f,
+            None => {
+                eprintln!("File '{}' not found on device.", filename);
+                eprintln!("Run `atlas devices files {}` to see available files.", device_id);
+                return;
+            }
+        };
+
+        // Resolve dest: expand ~ and default to ~/kindle/
+        let dest_str = if dest.is_empty() || dest == "~/kindle" || dest == "~/kindle/" {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            format!("{}/kindle", home)
+        } else if dest.starts_with("~/") {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            format!("{}/{}", home, &dest[2..])
+        } else {
+            dest.to_string()
+        };
+        let dest_path = std::path::PathBuf::from(&dest_str);
+
+        if !dest_path.exists() {
+            if let Err(e) = std::fs::create_dir_all(&dest_path) {
+                eprintln!("Could not create destination directory '{}': {}", dest_str, e);
+                return;
+            }
+        }
+
+        println!("Pulling '{}' from {}...", file.filename, device.name);
+
+        let local_path = match pull_kindle_file(&connected, file, &dest_path).await {
+            Ok(p) => {
+                println!("Saved to {}", p.display());
+                p
+            }
+            Err(e) => {
+                eprintln!("Download failed: {}", e);
+                return;
+            }
+        };
+
+        // Ingest into atlas
+        let title = std::path::Path::new(&file.filename)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&file.filename)
+            .to_string();
+
+        let format = match std::path::Path::new(&file.filename)
+            .extension()
+            .and_then(|s| s.to_str())
+        {
+            Some("mobi") => books::domain::book::BookFormat::MOBI,
+            Some("azw3") | Some("azw") => books::domain::book::BookFormat::AZW3,
+            Some("pdf") => books::domain::book::BookFormat::PDF,
+            _ => books::domain::book::BookFormat::Unknown,
+        };
+
+        let input = CreateBookInput {
+            title: title.clone(),
+            author: None,
+            isbn: None,
+            source_type: SourceType::Kindle,
+            format,
+            metadata: BookMetadata {
+                publisher: None,
+                publication_date: None,
+                edition: None,
+                language: None,
+                page_count: None,
+                word_count: None,
+                description: None,
+                genre: vec![],
+                categories: vec![],
+                cover_url: None,
+                cover_path: None,
+                rating: None,
+                review: None,
+                notes: None,
+                series_name: None,
+                series_position: None,
+                file_path: None,
+                file_size: None,
+                file_hash: None,
+                abf_package_path: None,
+                custom_fields: std::collections::HashMap::new(),
+            },
+            collections: vec![],
+            tags: vec!["kindle".to_string()],
+            source_file_path: Some(local_path),
+        };
+
+        match ctx.book_service.create_book(input).await {
+            Ok(book) => {
+                println!("Added to atlas: '{}' (id: {})", book.title, book.id);
+                if let Some(p) = &book.metadata.file_path {
+                    println!("  Stored at: {}", p.display());
+                }
+            }
+            Err(e) if e.to_string().contains("already exists") => {
+                println!("Already in atlas: '{}'", title);
+            }
+            Err(e) => {
+                eprintln!("Failed to add to atlas: {}", e);
+            }
+        }
+    }
+
     async fn cmd_remove(ctx: AppContext, id: &str) {
         let uuid = match Uuid::parse_str(id) {
             Ok(u) => u,
@@ -278,6 +570,11 @@ impl AppCommand for Devices {
                     .arg(Arg::new("id").required(true).help("Device UUID")),
             )
             .subcommand(
+                Command::new("files")
+                    .about("List book files on a connected device")
+                    .arg(Arg::new("id").required(true).help("Device UUID")),
+            )
+            .subcommand(
                 Command::new("send")
                     .about("Send a book to a connected device")
                     .arg(
@@ -292,6 +589,13 @@ impl AppCommand for Devices {
                             .required(true)
                             .help("Device UUID"),
                     ),
+            )
+            .subcommand(
+                Command::new("pull")
+                    .about("Download a file from the device to a local directory")
+                    .arg(Arg::new("device").long("device").required(true).help("Device UUID"))
+                    .arg(Arg::new("file").long("file").required(true).help("Filename on device (e.g. mybook.mobi)"))
+                    .arg(Arg::new("dest").long("dest").required(true).help("Local destination directory")),
             )
             .subcommand(
                 Command::new("remove")
@@ -312,10 +616,20 @@ impl AppCommand for Devices {
                 let id = m.get_one::<String>("id").map(|s| s.as_str()).unwrap_or("");
                 Self::cmd_library(ctx, id).await;
             }
+            Some(("files", m)) => {
+                let id = m.get_one::<String>("id").map(|s| s.as_str()).unwrap_or("");
+                Self::cmd_files(ctx, id).await;
+            }
             Some(("send", m)) => {
                 let book_id = m.get_one::<String>("book").map(|s| s.as_str()).unwrap_or("");
                 let device_id = m.get_one::<String>("device").map(|s| s.as_str()).unwrap_or("");
                 Self::cmd_send(ctx, book_id, device_id).await;
+            }
+            Some(("pull", m)) => {
+                let device_id = m.get_one::<String>("device").map(|s| s.as_str()).unwrap_or("");
+                let filename = m.get_one::<String>("file").map(|s| s.as_str()).unwrap_or("");
+                let dest = m.get_one::<String>("dest").map(|s| s.as_str()).unwrap_or(".");
+                Self::cmd_pull(ctx, device_id, filename, dest).await;
             }
             Some(("remove", m)) => {
                 let id = m.get_one::<String>("id").map(|s| s.as_str()).unwrap_or("");

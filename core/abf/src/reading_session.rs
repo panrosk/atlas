@@ -46,7 +46,10 @@ pub struct PageLayout {
     chapter_page_counts: Vec<Option<usize>>,
     chapter_offsets: Vec<usize>,
     pub total_positions: usize,
-    byte_sizes: Vec<usize>,
+    /// ZIP entry sizes used as a proxy for character counts before exact page boundaries
+    /// are computed. These are byte counts, not char counts, and should be treated as
+    /// order-of-magnitude estimates only.
+    size_estimates: Vec<usize>,
 }
 
 impl PageLayout {
@@ -54,13 +57,13 @@ impl PageLayout {
         let page_size = page_size.max(1);
         let content_width = content_width.max(1);
         let n = file_sizes.len();
-        let byte_sizes: Vec<usize> = file_sizes.iter().map(|(_, s)| *s).collect();
+        let size_estimates: Vec<usize> = file_sizes.iter().map(|(_, s)| *s).collect();
 
         let chapter_page_counts = vec![None; n];
 
         let mut chapter_offsets = Vec::with_capacity(n);
         let mut running = 0usize;
-        for &sz in &byte_sizes {
+        for &sz in &size_estimates {
             chapter_offsets.push(running);
             running += estimated_page_count(sz, page_size);
         }
@@ -72,7 +75,7 @@ impl PageLayout {
             chapter_page_counts,
             chapter_offsets,
             total_positions,
-            byte_sizes,
+            size_estimates,
         }
     }
 
@@ -90,25 +93,22 @@ impl PageLayout {
         (ch, local_page)
     }
 
-    pub fn chapter_page_count(char_count: usize, page_size: usize) -> usize {
-        if char_count == 0 {
-            return 1;
-        }
-        let page_size = page_size.max(MIN_PAGE_SIZE);
-        let full = char_count / page_size;
-        if char_count % page_size == 0 {
-            full
-        } else {
-            full + 1
-        }
-    }
-
     pub fn cache_chapter(&mut self, chapter_index: usize, exact_page_count: usize) {
         if chapter_index >= self.chapter_page_counts.len() {
             return;
         }
         self.chapter_page_counts[chapter_index] = Some(exact_page_count.max(1));
-        self.rebuild_offsets();
+    }
+
+    pub fn rebuild_offsets(&mut self) {
+        let n = self.chapter_page_counts.len();
+        self.chapter_offsets = Vec::with_capacity(n);
+        let mut running = 0usize;
+        for i in 0..n {
+            self.chapter_offsets.push(running);
+            running += self.effective_page_count(i);
+        }
+        self.total_positions = running;
     }
 
     pub fn global_pos(&self, chapter_index: usize, local_page: usize) -> usize {
@@ -124,19 +124,8 @@ impl PageLayout {
         if let Some(Some(exact)) = self.chapter_page_counts.get(chapter_index) {
             return *exact;
         }
-        let sz = self.byte_sizes.get(chapter_index).copied().unwrap_or(0);
+        let sz = self.size_estimates.get(chapter_index).copied().unwrap_or(0);
         estimated_page_count(sz, self.page_size)
-    }
-
-    fn rebuild_offsets(&mut self) {
-        let n = self.chapter_page_counts.len();
-        self.chapter_offsets = Vec::with_capacity(n);
-        let mut running = 0usize;
-        for i in 0..n {
-            self.chapter_offsets.push(running);
-            running += self.effective_page_count(i);
-        }
-        self.total_positions = running;
     }
 }
 
@@ -173,4 +162,29 @@ pub fn compute_progress(
         .sum();
     let numerator = bytes_before + char_offset;
     (numerator as f64 / total_bytes as f64).clamp(0.0, 1.0)
+}
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ceiling_div_boundaries() {
+        // Zero input always returns 1
+        assert_eq!(estimated_page_count(0, 500), 1);
+        // Exact multiple: 1000/500 = 2 pages
+        assert_eq!(estimated_page_count(1000, 500), 2);
+        // Exact multiple: 500/500 = 1 page
+        assert_eq!(estimated_page_count(500, 500), 1);
+        // Non-multiple: ceil(501/500) = 2
+        assert_eq!(estimated_page_count(501, 500), 2);
+        // page_size below MIN_PAGE_SIZE (200) is clamped: ceil(400/200) = 2
+        assert_eq!(estimated_page_count(400, 10), 2);
+        // Non-multiple after clamping: ceil(401/200) = 3
+        assert_eq!(estimated_page_count(401, 10), 3);
+    }
 }
