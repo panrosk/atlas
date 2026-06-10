@@ -2,11 +2,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use abf::container::open_abf_unchecked;
-use abf::AbfReader;
-
 // ============================================================================
-// BookmarkStore — pure file I/O for bookmark ABF files
+// BookmarkStore — pure file I/O for bookmark markdown files
 // ============================================================================
 
 pub struct BookmarkStore {
@@ -25,7 +22,7 @@ impl BookmarkStore {
     }
 
     pub fn bookmark_path(&self, slug: &str) -> PathBuf {
-        self.bookmark_dir(slug).join("article.abf")
+        self.bookmark_dir(slug).join("article.md")
     }
 
     // ── Directory management ─────────────────────────────────────────────────
@@ -52,21 +49,21 @@ impl BookmarkStore {
         for slug in slugs {
             let path = self.bookmark_path(&slug);
 
-            let (title, created_at) = match open_abf_unchecked(&path) {
-                Ok(handle) => {
-                    let manifest = handle.read_manifest();
-                    let title = manifest.book.title.clone();
-                    let created_at = manifest.created_at.clone();
-                    (title, created_at)
-                }
-                Err(_) => (slug.clone(), String::new()),
-            };
+            let title = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|content| {
+                    content
+                        .lines()
+                        .find(|l| l.starts_with("# "))
+                        .map(|l| l.trim_start_matches("# ").to_string())
+                })
+                .unwrap_or_else(|| slug.clone());
 
             summaries.push(BookmarkSummary {
                 slug,
                 title,
-                abf_path: path,
-                created_at,
+                md_path: path,
+                created_at: String::new(),
             });
         }
 
@@ -81,7 +78,7 @@ impl BookmarkStore {
 pub struct BookmarkSummary {
     pub slug: String,
     pub title: String,
-    pub abf_path: PathBuf,
+    pub md_path: PathBuf,
     pub created_at: String,
 }
 
@@ -89,7 +86,7 @@ pub struct BookmarkSummary {
 // Open a bookmark for reading
 // ============================================================================
 
-pub fn open_bookmark(path: &Path) -> Result<AbfReader> {
-    let handle = open_abf_unchecked(path)?;
-    AbfReader::open(handle)
+pub fn open_bookmark(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read bookmark: {}", path.display()))
 }

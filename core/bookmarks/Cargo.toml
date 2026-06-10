@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-abf = { path = "../abf" }
 shared = { path = "../shared", features = ["html"] }
 web-extraction = { path = "../web-extraction" }
 anyhow = { workspace = true }

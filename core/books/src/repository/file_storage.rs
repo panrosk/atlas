@@ -57,7 +57,6 @@ impl LocalFileStorage {
             BookFormat::DJVU => "djvu",
             BookFormat::CBZ => "cbz",
             BookFormat::CBR => "cbr",
-            BookFormat::ABF => "abf",
             BookFormat::Unknown => "book",
         }
     }

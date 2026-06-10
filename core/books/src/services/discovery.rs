@@ -36,7 +36,6 @@ impl BookDiscovery {
         Self {
             supported_formats: vec![
                 "epub".to_string(),
-                "abf".to_string(),
                 "pdf".to_string(),
                 "mobi".to_string(),
                 "azw3".to_string(),
@@ -58,7 +57,6 @@ impl BookDiscovery {
         Self {
             supported_formats: vec![
                 "epub".to_string(),
-                "abf".to_string(),
                 "pdf".to_string(),
                 "mobi".to_string(),
                 "azw3".to_string(),
@@ -157,7 +155,6 @@ impl BookDiscovery {
 
         let format = match ext.as_str() {
             "epub" => BookFormat::EPUB,
-            "abf" => BookFormat::ABF,
             "pdf" => BookFormat::PDF,
             "mobi" => BookFormat::MOBI,
             "azw3" => BookFormat::AZW3,
@@ -227,7 +224,7 @@ impl BookDiscovery {
                     file_path: Some(file_path.to_path_buf()),
                     file_size: None,
                     file_hash: None,
-                    abf_package_path: None,
+                    md_package_path: None,
                     custom_fields: Default::default(),
                 };
 
@@ -330,7 +327,7 @@ impl BookDiscovery {
                     file_path: Some(file_path.to_path_buf()),
                     file_size: None,
                     file_hash: None,
-                    abf_package_path: None,
+                    md_package_path: None,
                     custom_fields: Default::default(),
                 };
 
@@ -376,7 +373,7 @@ impl BookDiscovery {
             file_path: Some(file_path.to_path_buf()),
             file_size: None,
             file_hash: None,
-            abf_package_path: None,
+            md_package_path: None,
             custom_fields: Default::default(),
         };
 

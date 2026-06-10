@@ -507,7 +507,7 @@ impl Devices {
                 file_path: None,
                 file_size: None,
                 file_hash: None,
-                abf_package_path: None,
+                md_package_path: None,
                 custom_fields: std::collections::HashMap::new(),
             },
             collections: vec![],

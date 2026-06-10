@@ -117,7 +117,7 @@ impl Books {
                 cover_url: None,
                 cover_path: None,
                 rating: None,
-                abf_package_path: None,
+                md_package_path: None,
                 review: None,
                 notes: None,
                 series_name: None,

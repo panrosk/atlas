@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-abf = { path = "../abf" }
 shared = { path = "../shared", features = ["html"] }
 web-extraction = { path = "../web-extraction" }
 url = "2"

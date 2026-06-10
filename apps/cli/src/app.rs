@@ -3,8 +3,6 @@ use clap::{Arg, Command};
 use shared::config::setup::load_configuration;
 use tracing_subscriber::EnvFilter;
 
-use crate::commands::ai::Ai;
-use crate::commands::annotations::Annotations;
 use crate::commands::books::Books;
 use crate::commands::bookmarks::Bookmarks;
 use crate::commands::collections::Collections;
@@ -33,9 +31,7 @@ impl App {
             .subcommand(Reading::command())
             .subcommand(Markdown::command())
             .subcommand(Plugin::command())
-            .subcommand(Annotations::command())
             .subcommand(Collections::command())
-            .subcommand(Ai::command())
     }
 
     pub async fn run() -> Result<()> {
@@ -103,14 +99,8 @@ impl App {
             Some(("plugin", sub_matches)) => {
                 Plugin::handle(ctx, sub_matches).await;
             }
-            Some(("annotations", sub_matches)) => {
-                Annotations::handle(ctx, sub_matches).await;
-            }
             Some(("collections", sub_matches)) => {
                 Collections::handle(ctx, sub_matches).await;
-            }
-            Some(("ai", sub_matches)) => {
-                Ai::handle(ctx, sub_matches).await;
             }
             Some(("devices", sub_matches)) => {
                 Devices::handle(ctx, sub_matches).await;

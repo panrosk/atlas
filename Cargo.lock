@@ -19,22 +19,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
-name = "abf"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "books",
- "chrono",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "unicode-width",
- "uuid",
- "zip 2.4.2",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -64,7 +48,6 @@ dependencies = [
 name = "agent"
 version = "0.1.0"
 dependencies = [
- "abf",
  "anyhow",
  "async-trait",
  "bookmarks",
@@ -437,7 +420,6 @@ dependencies = [
 name = "atlas"
 version = "0.1.0"
 dependencies = [
- "abf",
  "agent",
  "anyhow",
  "async-trait",
@@ -722,7 +704,6 @@ dependencies = [
 name = "bookmarks"
 version = "0.1.0"
 dependencies = [
- "abf",
  "anyhow",
  "async-trait",
  "chrono",
@@ -742,7 +723,6 @@ dependencies = [
 name = "books"
 version = "0.1.0"
 dependencies = [
- "abf",
  "anyhow",
  "async-trait",
  "chrono",
@@ -1697,7 +1677,6 @@ dependencies = [
 name = "desktop"
 version = "0.1.0"
 dependencies = [
- "abf",
  "anyhow",
  "books",
  "chrono",
@@ -2152,7 +2131,6 @@ dependencies = [
 name = "feeds"
 version = "0.1.0"
 dependencies = [
- "abf",
  "anyhow",
  "async-trait",
  "atom_syndication",

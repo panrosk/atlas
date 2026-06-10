@@ -32,7 +32,7 @@ pub trait BookmarkRepository: Send + Sync {
         excerpt: Option<&str>,
         author: Option<&str>,
         published_at: Option<&str>,
-        abf_path: &str,
+        md_path: &str,
     ) -> Result<()>;
 
     /// Update bookmark fetch status.
@@ -100,7 +100,7 @@ impl TryFrom<BookmarkRow> for Bookmark {
             saved_at: row.saved_at,
             read_at: row.read_at,
             fetch_status: FetchStatus::from_str(&row.fetch_status),
-            abf_path: row.abf_path,
+            md_path: row.abf_path,
             tags,
             note: row.note,
         })
@@ -131,7 +131,7 @@ impl BookmarkRepository for BookmarkSqlite {
         .bind(&bookmark.saved_at)
         .bind(&bookmark.read_at)
         .bind(bookmark.fetch_status.as_str())
-        .bind(&bookmark.abf_path)
+        .bind(&bookmark.md_path)
         .bind(&tags_json)
         .bind(&bookmark.note)
         .execute(&self.pool)
@@ -189,7 +189,7 @@ impl BookmarkRepository for BookmarkSqlite {
         excerpt: Option<&str>,
         author: Option<&str>,
         published_at: Option<&str>,
-        abf_path: &str,
+        md_path: &str,
     ) -> Result<()> {
         sqlx::query(
             r#"
@@ -202,7 +202,7 @@ impl BookmarkRepository for BookmarkSqlite {
         .bind(excerpt)
         .bind(author)
         .bind(published_at)
-        .bind(abf_path)
+        .bind(md_path)
         .bind(slug)
         .execute(&self.pool)
         .await

@@ -57,7 +57,7 @@ pub struct BookMetadata {
     pub file_path: Option<PathBuf>,
     pub file_size: Option<u64>,
     pub file_hash: Option<String>,
-    pub abf_package_path: Option<PathBuf>,
+    pub md_package_path: Option<PathBuf>,
     pub custom_fields: HashMap<String, serde_json::Value>,
 }
 
@@ -85,7 +85,6 @@ pub enum BookFormat {
     DJVU,
     CBZ,
     CBR,
-    ABF, // Atlas Book Format - canonical internal format
     Unknown,
 }
 
@@ -119,7 +118,6 @@ impl fmt::Display for BookFormat {
             BookFormat::DJVU => "DJVU",
             BookFormat::CBZ => "CBZ",
             BookFormat::CBR => "CBR",
-            BookFormat::ABF => "ABF",
             BookFormat::Unknown => "Unknown",
         };
         write!(f, "{}", s)

@@ -1,5 +1,5 @@
 [workspace]
-members = ["core/highlights", "core/shared", "core/datasources", "apps/*", "core/books", "core/tui-components", "core/plugins", "core/abf", "core/feeds", "core/bookmarks", "core/web-extraction", "core/agent", "apps/desktop", "core/devices"]
+members = ["core/highlights", "core/shared", "core/datasources", "apps/*", "core/books", "core/tui-components", "core/plugins", "core/feeds", "core/bookmarks", "core/web-extraction", "core/agent", "apps/desktop", "core/devices"]
 
 exclude = ["apps/scripts", "apps/.claude" ]
 resolver = "2"

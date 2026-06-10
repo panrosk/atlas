@@ -12,7 +12,6 @@ shared = { path = "../../core/shared" }
 highlights = { path = "../../core/highlights" }
 datasources = { path = "../../core/datasources" }
 books = { path = "../../core/books" }
-abf = { path = "../../core/abf" }
 feeds = { path = "../../core/feeds" }
 bookmarks = { path = "../../core/bookmarks" }
 tui-components = { path = "../../core/tui-components" }

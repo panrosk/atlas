@@ -212,59 +212,33 @@ async fn cmd_read(svc: &BookmarkService<BookmarkSqlite>, matches: &ArgMatches) {
                 return;
             }
 
-            // Get ABF path
-            let abf_path = match &bookmark.abf_path {
-                Some(path) => path,
+            // Get markdown path
+            let md_path = match &bookmark.md_path {
+                Some(path) => path.clone(),
                 None => {
-                    println!("No ABF path found for bookmark '{}'", slug);
+                    println!("No file found for bookmark '{}'", slug);
                     return;
                 }
             };
 
             // Open the bookmark for reading
-            match bookmarks::open_bookmark(Path::new(abf_path)) {
-                Ok(mut reader) => {
-                    // Get chapter content (single chapter for bookmarks)
-                    let content = match reader.chapter_content() {
-                        Ok(c) => c,
-                        Err(e) => {
-                            eprintln!("Error reading bookmark content: {}", e);
-                            return;
-                        }
-                    };
+            match bookmarks::open_bookmark(Path::new(&md_path)) {
+                Ok(content) => {
+                    let title = content
+                        .lines()
+                        .find(|l| l.starts_with("# "))
+                        .map(|l| l.trim_start_matches("# ").to_string())
+                        .unwrap_or_else(|| bookmark.title.clone());
 
-                    // Get title and domain from chapter info
-                    let chapter_info = reader.chapter_info();
-                    let source_domain = bookmark.source_domain.clone();
-
-                    // Determine initial page from reader state
-                    let initial_page = reader.current_position();
-                    let initial_page = if initial_page > 0 {
-                        initial_page.min(reader.total_positions().saturating_sub(1))
-                    } else {
-                        0
-                    };
-
-                    // Create reader data
                     let reader_data = ReaderData {
                         content,
-                        title: chapter_info.title,
-                        source_domain: Some(source_domain),
-                        initial_page,
+                        title,
+                        source_domain: Some(bookmark.source_domain.clone()),
+                        initial_page: 0,
                     };
 
-                    // Run the TUI
-                    match run_reader_tui(reader_data) {
-                        Ok(final_page) => {
-                            // Save reading session
-                            reader.goto_page(final_page);
-                            if let Err(e) = reader.save() {
-                                eprintln!("Warning: Failed to save reading session: {}", e);
-                            }
-                        }
-                        Err(e) => {
-                            eprintln!("Error in reader: {}", e);
-                        }
+                    if let Err(e) = run_reader_tui(reader_data) {
+                        eprintln!("Error in reader: {}", e);
                     }
                 }
                 Err(e) => {

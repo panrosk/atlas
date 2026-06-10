@@ -26,5 +26,5 @@ pub use highlights::{
 pub use reader::{
     AddHighlightTool, AddNoteTool, CloseReadingSessionTool, GetAnnotationsTool, GetChapterTool,
     GetCurrentChapterTool, GetTocTool, OpenReadingSessionTool, SharedReadingSession,
-    append_global_turn, build_reading_context, new_shared_session,
+    build_reading_context, new_shared_session,
 };

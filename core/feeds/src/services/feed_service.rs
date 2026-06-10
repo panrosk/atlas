@@ -2,9 +2,7 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use uuid::Uuid;
 
-use abf::container::create_abf_from_content;
-
-use crate::converter::{convert_item_to_abf_content, slugify};
+use crate::converter::{convert_item_to_markdown, slugify};
 use crate::domain::{ArticleSummary, FeedMetadata, ParsedFeed};
 use crate::fetcher::fetch_feed_xml;
 use crate::formats::detect::{FeedFormat, detect_format};
@@ -105,10 +103,10 @@ impl<R: FeedRepository> FeedService<R> {
                 skipped += 1;
                 continue;
             }
-            let content = convert_item_to_abf_content(&feed, item).await?;
+            let markdown = convert_item_to_markdown(&feed, item).await;
             let dest = self.store.article_path(slug, &article_slug);
-            create_abf_from_content(content, &dest)
-                .with_context(|| format!("failed to write article ABF: {}", dest.display()))?;
+            std::fs::write(&dest, markdown.as_bytes())
+                .with_context(|| format!("failed to write article: {}", dest.display()))?;
             new_articles += 1;
         }
 
@@ -119,7 +117,7 @@ impl<R: FeedRepository> FeedService<R> {
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .filter(|e| {
-                        e.path().extension().and_then(|x| x.to_str()) == Some("abf")
+                        e.path().extension().and_then(|x| x.to_str()) == Some("md")
                     })
                     .count() as u32
             })
@@ -220,10 +218,10 @@ impl<R: FeedRepository> FeedService<R> {
             if self.store.article_exists(feed_slug, &article_slug) {
                 continue;
             }
-            let content = convert_item_to_abf_content(feed, item).await?;
+            let markdown = convert_item_to_markdown(feed, item).await;
             let dest = self.store.article_path(feed_slug, &article_slug);
-            create_abf_from_content(content, &dest)
-                .with_context(|| format!("failed to write article ABF: {}", dest.display()))?;
+            std::fs::write(&dest, markdown.as_bytes())
+                .with_context(|| format!("failed to write article: {}", dest.display()))?;
             count += 1;
         }
         Ok(count)

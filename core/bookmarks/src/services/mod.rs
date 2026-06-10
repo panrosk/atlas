@@ -2,8 +2,6 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use uuid::Uuid;
 
-use abf::container::create_abf_from_content;
-use abf::manifest::{AbfManifest, BookInfo, SourceInfo, WebFormatData, TocEntry};
 use shared::markdown::{HtmlToMarkdown, ToMarkdown};
 use web_extraction::{ExtractorRegistry, MetadataExtractor};
 
@@ -38,7 +36,7 @@ impl<R: BookmarkRepository> BookmarkService<R> {
 
         let source_domain = extract_domain(url)?;
         let id = Uuid::new_v4().to_string();
-        let mut bookmark = Bookmark::new(id, url.to_string(), source_domain);
+        let bookmark = Bookmark::new(id, url.to_string(), source_domain);
 
         self.repository.insert(&bookmark).await?;
         self.fetch_and_archive(&bookmark.slug).await?;
@@ -94,21 +92,17 @@ impl<R: BookmarkRepository> BookmarkService<R> {
 
         self.store.create_bookmark_dir(slug)?;
 
-        let abf_path = self.store.bookmark_path(slug);
-        let content = create_web_abf(
-            &bookmark.url,
+        let md_path = self.store.bookmark_path(slug);
+        let markdown = create_web_markdown(
             &title,
+            &bookmark.url,
             author.as_deref(),
             published_at.as_deref(),
-            &bookmark.source_domain,
-            &bookmark.saved_at,
             &body_html,
-            &bookmark.tags,
-            bookmark.note.as_deref(),
         )?;
 
-        create_abf_from_content(content, &abf_path)
-            .context("failed to write ABF")?;
+        std::fs::write(&md_path, markdown.as_bytes())
+            .context("failed to write bookmark markdown")?;
 
         self.repository.mark_fetched(
             slug,
@@ -116,7 +110,7 @@ impl<R: BookmarkRepository> BookmarkService<R> {
             Some(&excerpt),
             author.as_deref(),
             published_at.as_deref(),
-            abf_path.to_str().unwrap(),
+            md_path.to_str().unwrap(),
         ).await?;
 
         Ok(())
@@ -147,7 +141,7 @@ impl<R: BookmarkRepository> BookmarkService<R> {
     pub async fn add_tag(&self, slug: &str, tag: String) -> Result<()> {
         let bookmark = self.repository.get_by_slug(slug).await?
             .context("bookmark not found")?;
-        
+
         let mut tags = bookmark.tags;
         if !tags.contains(&tag) {
             tags.push(tag);
@@ -159,7 +153,7 @@ impl<R: BookmarkRepository> BookmarkService<R> {
     pub async fn remove_tag(&self, slug: &str, tag: &str) -> Result<()> {
         let bookmark = self.repository.get_by_slug(slug).await?
             .context("bookmark not found")?;
-        
+
         let tags: Vec<String> = bookmark.tags.into_iter().filter(|t| t != tag).collect();
         self.repository.update_tags(slug, tags).await?;
         Ok(())
@@ -184,7 +178,7 @@ impl<R: BookmarkRepository> BookmarkService<R> {
     pub async fn retry_failed(&self) -> Result<u32> {
         let failed = self.repository.list_by_status(FetchStatus::Failed).await?;
         let pending = self.repository.list_by_status(FetchStatus::Pending).await?;
-        
+
         let to_retry: Vec<_> = failed.into_iter().chain(pending.into_iter()).collect();
         let mut retried = 0;
 
@@ -211,7 +205,7 @@ impl<R: BookmarkRepository> BookmarkService<R> {
 fn extract_domain(url: &str) -> Result<String> {
     let parsed = url::Url::parse(url)
         .with_context(|| format!("invalid URL: {}", url))?;
-    
+
     Ok(parsed.host_str()
         .with_context(|| format!("no host in URL: {}", url))?
         .to_string())
@@ -235,91 +229,39 @@ async fn fetch_article_html(url: &str) -> Result<String> {
         .context("failed to read response body")
 }
 
-
 fn create_excerpt(html: &str) -> String {
     let converter = HtmlToMarkdown::new();
     let md = converter.convert(html).unwrap_or_default();
     md.chars().take(200).collect::<String>()
 }
 
-fn create_web_abf(
-    source_url: &str,
+fn create_web_markdown(
     title: &str,
+    source_url: &str,
     author: Option<&str>,
     published_at: Option<&str>,
-    source_domain: &str,
-    saved_at: &str,
     body_html: &str,
-    tags: &[String],
-    note: Option<&str>,
-) -> Result<abf::AbfContent> {
+) -> Result<String> {
     let converter = HtmlToMarkdown::new();
-    let md = converter.convert(body_html).unwrap_or_default();
+    let body_md = converter.convert(body_html).unwrap_or_default();
 
-    let toc_entry = TocEntry {
-        id: "article".to_string(),
-        title: title.to_string(),
-        file: "content/article.md".to_string(),
-        spine_order: 0,
-        depth: 0,
-    };
+    let saved_at = Utc::now().to_rfc3339();
 
-    let fetched_at = Utc::now().to_rfc3339();
+    let mut meta_lines = vec![
+        format!("source: {}", source_url),
+        format!("saved_at: {}", saved_at),
+    ];
+    if let Some(a) = author {
+        meta_lines.push(format!("author: {}", a));
+    }
+    if let Some(p) = published_at {
+        meta_lines.push(format!("published_at: {}", p));
+    }
 
-    let source_content = source_url.as_bytes().to_vec();
-    let source_hash = format!("sha256:{}", sha256_hex(&source_content));
-
-    let source_info = SourceInfo {
-        format: "web".to_string(),
-        filename: format!("{}.url", slugify(source_url)),
-        hash: source_hash,
-        size_bytes: source_content.len() as u64,
-    };
-
-    let book_info = BookInfo {
-        title: title.to_string(),
-        authors: author.map(String::from).into_iter().collect(),
-        language: "en".to_string(),
-        description: None,
-    };
-
-    let web_data = WebFormatData {
-        source_url: source_url.to_string(),
-        saved_at: saved_at.to_string(),
-        fetched_at: fetched_at.to_string(),
-        source_domain: source_domain.to_string(),
-        published_at: published_at.map(String::from),
-        tags: tags.to_vec(),
-        note: note.map(String::from),
-        toc: vec![toc_entry.clone()],
-    };
-
-    let manifest = AbfManifest::new_web(source_info, book_info, web_data);
-
-    Ok(abf::AbfContent {
-        manifest,
-        chapters: vec![("content/article.md".to_string(), md.into_bytes())],
-        source_bytes: Some(source_content),
-        assets: vec![],
-    })
-}
-
-fn slugify(s: &str) -> String {
-    s.to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '-' })
-        .collect::<String>()
-        .split('-')
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-}
-
-fn sha256_hex(data: &[u8]) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    
-    let mut hasher = DefaultHasher::new();
-    data.hash(&mut hasher);
-    format!("{:x}", hasher.finish())
+    Ok(format!(
+        "# {}\n\n<!-- {} -->\n\n{}",
+        title,
+        meta_lines.join(" | "),
+        body_md.trim()
+    ))
 }

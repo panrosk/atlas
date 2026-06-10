@@ -33,5 +33,5 @@ pub struct ArticleSummary {
     pub slug: String,
     pub title: String,
     pub published_at: Option<String>,
-    pub abf_path: PathBuf,
+    pub md_path: PathBuf,
 }

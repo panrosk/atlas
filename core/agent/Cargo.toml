@@ -13,7 +13,6 @@ async-trait = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 
-abf = { path = "../abf" }
 books = { path = "../books" }
 highlights = { path = "../highlights" }
 feeds = { path = "../feeds" }

@@ -13,7 +13,6 @@ thiserror = { workspace = true }
 scraper = { workspace = true }
 anyhow = { workspace = true }
 shared = { path = "../shared", features = ["html"] }
-abf = { path = "../abf" }
 sqlx = { workspace = true, features = ["sqlite", "runtime-tokio-rustls"] }
 
 # EPUB reader dependencies (for legacy direct reading)

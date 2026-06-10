@@ -1,16 +1,14 @@
-use abf::container::open_abf;
-use abf::AbfReader;
-use books::converters::epub::convert_epub_to_abf_content;
+use books::converters::epub::convert_epub_to_book_content;
+use books::converters::pdf::convert_pdf_to_book_content;
 use books::domain::book::{Book, ReadStatus};
 use clap::{Arg, ArgMatches, Command};
 use crossterm::{
     event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, MouseButton, MouseEventKind,
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, MouseEventKind,
     },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use image as img_crate;
 use ratatui::{
     Terminal,
     backend::CrosstermBackend,
@@ -19,13 +17,10 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block as TuiBlock, Borders, List, ListItem, ListState, Paragraph},
 };
-use ratatui_image::picker::{Picker, ProtocolType};
-use ratatui_image::StatefulImage;
 use std::io::{self, IsTerminal, Stdout};
 use std::path::PathBuf;
 use std::time::Duration;
 use tui_components::{Toc, TocData, TocItem};
-use uuid::Uuid;
 
 use crate::commands::{AppCommand, AppContext};
 
@@ -90,129 +85,48 @@ impl MouseState {
 }
 
 struct BookReaderState {
-    reader: AbfReader,
+    title: String,
+    render_blocks: Vec<RenderBlock>,
     toc_entries: Vec<FlatTocEntry>,
     toc: Toc,
     show_toc: bool,
     mouse: MouseState,
-    debug_log: Vec<String>,
-    picker: Option<Picker>,
-    render_blocks: Vec<RenderBlock>,
-    last_viewport: Option<(u16, u16)>,
+    scroll_offset: usize,
+    content_width: usize,
+    content_height: usize,
 }
 
 impl BookReaderState {
-    fn new(reader: AbfReader, toc_entries: Vec<FlatTocEntry>, toc: Toc, picker: Option<Picker>) -> Self {
+    fn new(title: String, content: &str, toc_entries: Vec<FlatTocEntry>, toc: Toc) -> Self {
+        let render_blocks = parse_markdown_to_render_blocks(content);
         Self {
-            reader,
+            title,
+            render_blocks,
             toc_entries,
             toc,
             show_toc: false,
             mouse: MouseState::new(),
-            debug_log: Vec::new(),
-            picker,
-            render_blocks: Vec::new(),
-            last_viewport: None,
+            scroll_offset: 0,
+            content_width: 80,
+            content_height: 20,
         }
     }
 
-    /// Called each draw cycle with the current terminal area.
-    /// Updates viewport, rebuilds page layout on resize, refreshes render blocks.
     fn update_viewport(&mut self, area: ratatui::layout::Rect) {
-        // Content area: header(3) + footer(3) = 6 rows consumed; border+padding = 6 cols consumed.
-        let content_w = area.width.saturating_sub(6) as usize;
-        let content_h = area.height.saturating_sub(6 + 3 + 3) as usize; // header+footer+borders
-        let content_h = content_h.max(1);
-
-        let vp = (area.width, area.height);
-        if self.last_viewport != Some(vp) {
-            self.last_viewport = Some(vp);
-            self.dbg(format!("vp {}x{} content {}x{}", area.width, area.height, content_w, content_h));
-            self.reader.set_viewport(content_w, content_h);
-            let blocks = self.build_render_blocks();
-            self.render_blocks = blocks;
-        }
-    }
-
-    fn build_render_blocks(&mut self) -> Vec<RenderBlock> {
-        let content = match self.reader.current_page_content() {
-            Ok(c) => c,
-            Err(e) => {
-                self.dbg(format!("page_content err: {}", e));
-                return vec![];
-            }
-        };
-        // Debug: append full page content to log file
-        {
-            use std::io::Write;
-            let page = self.reader.current_position();
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/tmp/atlas-debug.log")
-            {
-                let _ = writeln!(f, "=== page {} ({} chars) ===", page, content.len());
-                let _ = writeln!(f, "{}", content);
-                let _ = writeln!(f, "=== end page {} ===\n", page);
-            }
-        }
-        let preview: String = content
-            .chars()
-            .take(60)
-            .map(|c| if c == '\n' { '↵' } else { c })
-            .collect();
-        self.dbg(format!("p{} raw[{}]: {}", self.reader.current_position(), content.len(), preview));
-        parse_markdown_to_render_blocks(&content, &self.reader)
-    }
-
-    fn dbg(&mut self, msg: impl Into<String>) {
-        self.debug_log.push(msg.into());
-        if self.debug_log.len() > 20 {
-            self.debug_log.remove(0);
-        }
-    }
-
-    fn page_forward(&mut self) {
-        self.reader.next_page();
-        self.render_blocks = self.build_render_blocks();
-    }
-
-    fn page_backward(&mut self) {
-        self.reader.prev_page();
-        self.render_blocks = self.build_render_blocks();
-    }
-
-    fn goto_chapter(&mut self, index: usize) {
-        let _ = self.reader.goto_chapter(index);
-        // Force viewport recalc so the new chapter's layout gets cached
-        self.last_viewport = None;
-        self.reader.reset_viewport();
-        let blocks = self.build_render_blocks();
-        self.render_blocks = blocks;
+        self.content_width = area.width.saturating_sub(6) as usize;
+        self.content_height = area.height.saturating_sub(9) as usize;
     }
 
     fn toggle_toc(&mut self) {
         self.show_toc = !self.show_toc;
     }
 
-    fn position_percent(&self) -> f32 {
-        self.reader.progress() as f32 * 100.0
+    fn scroll_down(&mut self) {
+        self.scroll_offset = self.scroll_offset.saturating_add(3);
     }
 
-    fn current_page(&self) -> usize {
-        self.reader.current_position() + 1
-    }
-
-    fn total_pages(&self) -> usize {
-        self.reader.total_positions()
-    }
-
-    fn has_next(&self) -> bool {
-        self.reader.has_next_page()
-    }
-
-    fn has_prev(&self) -> bool {
-        self.reader.has_prev_page()
+    fn scroll_up(&mut self) {
+        self.scroll_offset = self.scroll_offset.saturating_sub(3);
     }
 }
 
@@ -242,7 +156,7 @@ impl AppCommand for Reading {
                 return;
             }
 
-            if let Err(e) = run_abf_reader(path).await {
+            if let Err(e) = run_markdown_reader(path).await {
                 eprintln!("Error reading book: {}", e);
             }
         } else {
@@ -268,122 +182,67 @@ impl AppCommand for Reading {
 }
 
 // ============================================================================
-// ABF reader entry point
+// Markdown reader entry point
 // ============================================================================
 
-async fn run_abf_reader(input_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+async fn run_markdown_reader(input_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let ext = input_path
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_lowercase();
 
-    let (abf_path, temp_dir) = match ext.as_str() {
+    let (title, content) = match ext.as_str() {
         "epub" => {
-            let tmp_dir = std::env::temp_dir().join(format!("atlas-{}", Uuid::new_v4()));
-            std::fs::create_dir_all(&tmp_dir)?;
-            let stem = input_path.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
-            let abf_dest = tmp_dir.join(format!("{}.abf", stem));
-            let content = convert_epub_to_abf_content(&input_path)?;
-            let abf = abf::container::create_abf_from_content(content, &abf_dest)?;
-            (abf, Some(tmp_dir))
+            let book_content = convert_epub_to_book_content(&input_path)?;
+            let title = book_content.title.clone();
+            (title, book_content.to_markdown())
         }
-        "abf" => (input_path.clone(), None),
+        "pdf" => {
+            let book_content = convert_pdf_to_book_content(&input_path)?;
+            let title = book_content.title.clone();
+            (title, book_content.to_markdown())
+        }
+        "md" => {
+            let content = std::fs::read_to_string(&input_path)?;
+            let title = content
+                .lines()
+                .find(|l| l.starts_with("# "))
+                .map(|l| l.trim_start_matches("# ").to_string())
+                .unwrap_or_else(|| {
+                    input_path.file_stem().and_then(|s| s.to_str()).unwrap_or("Unknown").to_string()
+                });
+            (title, content)
+        }
         other => {
-            return Err(format!("Unsupported format: .{}. Supported: .epub, .abf", other).into());
+            return Err(format!("Unsupported format: .{}. Supported: .epub, .pdf, .md", other).into());
         }
     };
 
-    let book_title = input_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unknown Book")
-        .to_string();
-
-    let result = open_and_run_reader(&abf_path, &book_title).await;
-
-    if let Some(tmp) = temp_dir {
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    result
+    open_and_run_reader(&title, &content).await
 }
 
 async fn open_and_run_reader(
-    abf_path: &PathBuf,
     book_title: &str,
+    content: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let handle = open_abf(abf_path)?;
-
-    // Build TOC before consuming handle into AbfReader
-    let toc_entries: Vec<FlatTocEntry> = {
-        let manifest = handle.read_manifest();
-        let toc = manifest
-            .format_data
-            .epub
-            .as_ref()
-            .map(|e| e.toc.as_slice())
-            .or_else(|| manifest.format_data.pdf.as_ref().map(|p| p.toc.as_slice()))
-            .or_else(|| manifest.format_data.rss.as_ref().map(|r| r.toc.as_slice()))
-            .or_else(|| manifest.format_data.web.as_ref().map(|w| w.toc.as_slice()))
-            .unwrap_or(&[]);
-        let mut sorted: Vec<_> = toc.iter().collect();
-        sorted.sort_by_key(|e| e.spine_order);
-        sorted
-            .iter()
-            .enumerate()
-            .map(|(i, e)| FlatTocEntry {
-                title: e.title.clone(),
+    let toc_entries: Vec<FlatTocEntry> = content
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with('#'))
+        .enumerate()
+        .map(|(i, (_, l))| {
+            let depth = l.chars().take_while(|c| *c == '#').count() as u8;
+            FlatTocEntry {
+                title: l.trim_start_matches('#').trim().to_string(),
                 chapter_index: i,
-                depth: e.depth as u8,
-            })
-            .collect()
-    };
-
-    let reader = AbfReader::open(handle)?;
+                depth,
+            }
+        })
+        .collect();
 
     let (toc, _) = build_toc_and_capacity(book_title, &toc_entries)?;
-    let picker = {
-        let mut p = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
-        if std::env::var("TERM_PROGRAM").as_deref() == Ok("iTerm.app") {
-            p.set_protocol_type(ProtocolType::Iterm2);
-        }
-        Some(p)
-    };
-    // Debug: dump the TOC entries being used by the reader
-    {
-        let mut debug = String::new();
-        debug.push_str(&format!("=== TOC for '{}' ===\n", book_title));
-        debug.push_str(&format!("Total entries: {}\n\n", toc_entries.len()));
-        for (i, entry) in toc_entries.iter().enumerate() {
-            let indent = "  ".repeat(entry.depth as usize);
-            debug.push_str(&format!(
-                "[{:03}] {}depth={} chapter_index={} title=\"{}\"\n",
-                i, indent, entry.depth, entry.chapter_index, entry.title
-            ));
-        }
-        debug.push_str("\n=== Raw manifest TOC ===\n");
-        let handle2 = open_abf(abf_path)?;
-        let manifest = handle2.read_manifest();
-        let raw_toc = manifest
-            .format_data
-            .epub
-            .as_ref()
-            .map(|e| e.toc.as_slice())
-            .or_else(|| manifest.format_data.pdf.as_ref().map(|p| p.toc.as_slice()))
-            .or_else(|| manifest.format_data.rss.as_ref().map(|r| r.toc.as_slice()))
-            .or_else(|| manifest.format_data.web.as_ref().map(|w| w.toc.as_slice()))
-            .unwrap_or(&[]);
-        for entry in raw_toc {
-            let indent = "  ".repeat(entry.depth);
-            debug.push_str(&format!(
-                "  {}[spine={}] id=\"{}\" depth={} file=\"{}\" title=\"{}\"\n",
-                indent, entry.spine_order, entry.id, entry.depth, entry.file, entry.title
-            ));
-        }
-        let _ = std::fs::write("/tmp/atlas-debug.log", &debug);
-    }
-    let mut state = BookReaderState::new(reader, toc_entries, toc, picker);
+    let mut state = BookReaderState::new(book_title.to_string(), content, toc_entries, toc);
 
     if !io::stdout().is_terminal() {
         return Err("No TTY available".into());
@@ -404,18 +263,15 @@ async fn run_reader_loop(
     state: &mut BookReaderState,
 ) -> Result<(), Box<dyn std::error::Error>> {
     loop {
-        // Compute the terminal size before drawing and update viewport/layout.
-        // We use crossterm directly to get the current size reliably.
         {
             let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
             let area = ratatui::layout::Rect { x: 0, y: 0, width: cols, height: rows };
             state.update_viewport(area);
         }
-        // Clone to avoid borrow conflict with draw closure
         let render_blocks = state.render_blocks.clone();
-        let content_width = state.last_viewport
-            .map(|(w, _)| w.saturating_sub(6) as usize)
-            .unwrap_or(74);
+        let content_width = state.content_width;
+        let scroll_offset = state.scroll_offset as u16;
+        let title = state.title.clone();
 
         terminal.draw(|frame| {
             let chunks = Layout::default()
@@ -427,186 +283,48 @@ async fn run_reader_loop(
                 ])
                 .split(frame.area());
 
-            // Header
-            let current = state.current_page();
-            let total = state.total_pages();
-            let progress = state.position_percent();
-            let header_text = format!("Page {}/{}  ({:.1}%)", current, total, progress);
-            let header = Paragraph::new(header_text)
-                .style(
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
-                )
+            let header = Paragraph::new(title)
+                .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
                 .alignment(Alignment::Center)
                 .block(TuiBlock::default().borders(Borders::ALL));
             frame.render_widget(header, chunks[0]);
 
-            // Content — two-phase: text Paragraph + image overlays
-            {
-                let content_area = chunks[1];
-                // inner area: border(1) + padding(2) = 3 offset on each side
-                let inner_top = content_area.y + 3;
-                let inner_left = content_area.x + 3;
-                let inner_width = content_area.width.saturating_sub(6);
-                const MAX_IMG_ROWS: u16 = 10;
-
-                let mut all_lines: Vec<Line<'static>> = Vec::new();
-                let mut image_overlays: Vec<(Vec<u8>, Rect)> = Vec::new();
-
-                for rb in &render_blocks {
-                    if let RenderBlock::Image { alt, data } = rb {
-                        if let Some(bytes) = data {
-                            let row = inner_top + all_lines.len() as u16;
-                            let bottom = content_area.y + content_area.height;
-                            let available = bottom.saturating_sub(row).min(MAX_IMG_ROWS);
-                            if available > 0 {
-                                let rect = Rect {
-                                    x: inner_left,
-                                    y: row,
-                                    width: inner_width,
-                                    height: available,
-                                };
-                                image_overlays.push((bytes.clone(), rect));
-                                for _ in 0..available {
-                                    all_lines.push(Line::from(""));
-                                }
-                            }
-                        } else {
-                            all_lines.push(Line::from(""));
-                            let desc = alt.as_deref().unwrap_or("No description");
-                            all_lines.push(Line::from(Span::styled(
-                                format!("[Image: {}]", desc),
-                                Style::default()
-                                    .fg(Color::Yellow)
-                                    .add_modifier(Modifier::ITALIC),
-                            )));
-                            all_lines.push(Line::from(""));
-                        }
-                    } else {
-                        render_block_lines(&rb, &mut all_lines, 0, content_width);
-                    }
-                }
-
-                let content = Paragraph::new(all_lines)
-                    .block(
-                        TuiBlock::default()
-                            .borders(Borders::ALL)
-                            .title("Content")
-                            .padding(ratatui::widgets::Padding::uniform(2)),
-                    )
-                    .style(Style::default().fg(Color::White));
-                frame.render_widget(content, content_area);
-
-                // Render images overlaid on the blank placeholder rows
-                for (bytes, rect) in image_overlays {
-                    if let Ok(dyn_img) = img_crate::load_from_memory(&bytes) {
-                        if let Some(picker) = &state.picker {
-                            let mut img_state = picker.new_resize_protocol(dyn_img);
-                            frame.render_stateful_widget(
-                                StatefulImage::default(),
-                                rect,
-                                &mut img_state,
-                            );
-                        }
-                    }
-                }
+            let mut all_lines: Vec<Line<'static>> = Vec::new();
+            for rb in &render_blocks {
+                render_block_lines(rb, &mut all_lines, 0, content_width);
             }
 
-            // Footer
-            let nav = format!(
-                "←/→ h/l: Page  t: TOC  q: Quit  {}{}",
-                if state.has_prev() { "◀ " } else { "  " },
-                if state.has_next() { "▶" } else { "" },
-            );
+            let content = Paragraph::new(all_lines)
+                .scroll((scroll_offset, 0))
+                .block(
+                    TuiBlock::default()
+                        .borders(Borders::ALL)
+                        .title("Content")
+                        .padding(ratatui::widgets::Padding::uniform(2)),
+                )
+                .style(Style::default().fg(Color::White));
+            frame.render_widget(content, chunks[1]);
+
+            let nav = "↑/↓ j/k: Scroll  t: TOC  q: Quit";
             let footer = Paragraph::new(nav)
                 .alignment(Alignment::Center)
                 .style(Style::default().fg(Color::DarkGray))
                 .block(TuiBlock::default().borders(Borders::ALL));
             frame.render_widget(footer, chunks[2]);
 
-            // TOC overlay
             if state.show_toc {
                 let popup_area = centered_popup(frame.area(), 70, 80);
                 state.toc.render(frame, popup_area);
-            }
-
-            // Debug panel
-            {
-                let area = frame.area();
-                let panel_w = 36u16;
-                let panel_h = (state.debug_log.len() as u16 + 2).max(4).min(area.height);
-                let panel_x = area.width.saturating_sub(panel_w);
-                let panel_rect = Rect {
-                    x: panel_x,
-                    y: 0,
-                    width: panel_w,
-                    height: panel_h,
-                };
-
-                let mouse_header = state
-                    .mouse
-                    .pos
-                    .map(|(c, r)| format!(" DBG  pos=({},{})", c, r))
-                    .unwrap_or_else(|| " DBG  pos=(?,?)".to_string());
-
-                let log_lines: Vec<Line<'static>> = state
-                    .debug_log
-                    .iter()
-                    .map(|l| {
-                        Line::from(Span::styled(l.clone(), Style::default().fg(Color::Yellow)))
-                    })
-                    .collect();
-
-                let debug_panel = Paragraph::new(log_lines)
-                    .block(
-                        TuiBlock::default()
-                            .borders(Borders::ALL)
-                            .title(mouse_header)
-                            .style(Style::default().fg(Color::DarkGray)),
-                    )
-                    .style(Style::default().fg(Color::Yellow));
-                frame.render_widget(debug_panel, panel_rect);
             }
         })?;
 
         if event::poll(Duration::from_millis(250))? {
             match event::read()? {
                 Event::Mouse(mouse) => {
-                    let col = mouse.column;
-                    let row = mouse.row;
-                    state.mouse.pos = Some((col, row));
-
+                    state.mouse.pos = Some((mouse.column, mouse.row));
                     match mouse.kind {
-                        MouseEventKind::Down(MouseButton::Left) => {
-                            state.mouse.anchor = Some((col, row));
-                            state.mouse.left_down = true;
-                            state.dbg(format!("DOWN  col={} row={}", col, row));
-                        }
-                        MouseEventKind::Drag(MouseButton::Left) => {
-                            state.dbg(format!("DRAG  col={} row={}", col, row));
-                        }
-                        MouseEventKind::Up(MouseButton::Left) => {
-                            state.mouse.left_down = false;
-                            let anchor = state.mouse.anchor.unwrap_or((col, row));
-                            state.dbg(format!(
-                                "UP    col={} row={}  anchor=({},{})",
-                                col, row, anchor.0, anchor.1
-                            ));
-                        }
-                        MouseEventKind::Moved => {
-                            if state.mouse.left_down {
-                                state.dbg(format!("MOVE  col={} row={}", col, row));
-                            }
-                        }
-                        MouseEventKind::ScrollDown => {
-                            state.dbg(format!("SCROLL_DOWN col={} row={}", col, row));
-                            state.page_forward();
-                        }
-                        MouseEventKind::ScrollUp => {
-                            state.dbg(format!("SCROLL_UP col={} row={}", col, row));
-                            state.page_backward();
-                        }
+                        MouseEventKind::ScrollDown => state.scroll_down(),
+                        MouseEventKind::ScrollUp => state.scroll_up(),
                         _ => {}
                     }
                 }
@@ -617,19 +335,6 @@ async fn run_reader_loop(
                             KeyCode::Up | KeyCode::Char('k') => state.toc.select_prev(),
                             KeyCode::Down | KeyCode::Char('j') => state.toc.select_next(),
                             KeyCode::Char(' ') => state.toc.toggle_expand(),
-                            KeyCode::Enter => {
-                                if let Some(item) = state.toc.selected_item() {
-                                    if let Some(idx_str) = item.id.strip_prefix("ch") {
-                                        if let Ok(idx) = idx_str.parse::<usize>() {
-                                            if let Some(entry) = state.toc_entries.get(idx) {
-                                                let chapter_idx = entry.chapter_index;
-                                                state.goto_chapter(chapter_idx);
-                                                state.show_toc = false;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                             KeyCode::Char('q') => break,
                             _ => {}
                         }
@@ -637,8 +342,8 @@ async fn run_reader_loop(
                         match key.code {
                             KeyCode::Char('q') => break,
                             KeyCode::Char('t') => state.toggle_toc(),
-                            KeyCode::Right | KeyCode::Char('l') => state.page_forward(),
-                            KeyCode::Left | KeyCode::Char('h') => state.page_backward(),
+                            KeyCode::Down | KeyCode::Char('j') => state.scroll_down(),
+                            KeyCode::Up | KeyCode::Char('k') => state.scroll_up(),
                             _ => {}
                         }
                     }
@@ -655,11 +360,7 @@ async fn run_reader_loop(
 // Content helpers
 // ============================================================================
 
-/// Parse a markdown string into render blocks, resolving images via the reader.
-///
-/// Consecutive non-empty, non-special lines are merged into a single paragraph
-/// (standard markdown behaviour). Empty lines act as paragraph separators.
-fn parse_markdown_to_render_blocks(markdown: &str, reader: &AbfReader) -> Vec<RenderBlock> {
+fn parse_markdown_to_render_blocks(markdown: &str) -> Vec<RenderBlock> {
     let mut blocks: Vec<RenderBlock> = Vec::new();
     let mut in_code_block = false;
     let mut code_buf: Vec<String> = Vec::new();
@@ -726,17 +427,11 @@ fn parse_markdown_to_render_blocks(markdown: &str, reader: &AbfReader) -> Vec<Re
         } else if line == "---" {
             flush_para(&mut para_buf, &mut blocks);
             blocks.push(RenderBlock::Separator);
-        } else if let Some((alt, path)) = parse_markdown_image(line) {
+        } else if let Some((alt, _path)) = parse_markdown_image(line) {
             flush_para(&mut para_buf, &mut blocks);
-            let filename = std::path::Path::new(&path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&path)
-                .to_string();
-            let data = reader.read_image(&filename).ok();
             blocks.push(RenderBlock::Image {
                 alt: if alt.is_empty() { None } else { Some(alt) },
-                data,
+                data: None,
             });
         } else if line.trim().is_empty() {
             // Empty line = paragraph break
@@ -995,7 +690,7 @@ async fn run_terminal_ui_async(books: Vec<Book>, books_path: PathBuf) -> Result<
         restore_terminal(&mut terminal)?;
 
         if let Some(path) = selected {
-            run_abf_reader(path).await?;
+            run_markdown_reader(path).await?;
         } else {
             break;
         }
@@ -1017,8 +712,8 @@ fn strip_numeric_suffix(stem: &str) -> Option<&str> {
 }
 
 fn resolve_book_path(book: &Book, books_path: &PathBuf) -> Option<PathBuf> {
-    // 1. Prefer stored ABF path if it exists on disk
-    if let Some(p) = &book.metadata.abf_package_path {
+    // 1. Prefer stored markdown path if it exists on disk
+    if let Some(p) = &book.metadata.md_package_path {
         if p.exists() { return Some(p.clone()); }
         // Try relative to books_path
         if let Some(fname) = p.file_name() {
@@ -1026,10 +721,10 @@ fn resolve_book_path(book: &Book, books_path: &PathBuf) -> Option<PathBuf> {
             if rel.exists() { return Some(rel); }
         }
     }
-    // 2. Try file_path (epub or abf)
+    // 2. Try file_path (epub or pdf)
     if let Some(p) = &book.metadata.file_path {
         let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-        if matches!(ext.as_str(), "epub" | "abf") {
+        if matches!(ext.as_str(), "epub" | "pdf") {
             // Exact stored path
             if p.exists() { return Some(p.clone()); }
 
@@ -1140,13 +835,13 @@ fn run_book_list_picker(
                                 if let Some(path) = resolve_book_path(book, books_path) {
                                     return Ok(Some(path));
                                 } else {
-                                    let abf = book.metadata.abf_package_path.as_ref()
+                                    let md = book.metadata.md_package_path.as_ref()
                                         .map(|p| p.display().to_string())
                                         .unwrap_or_else(|| "none".to_string());
                                     let src = book.metadata.file_path.as_ref()
                                         .map(|p| p.display().to_string())
                                         .unwrap_or_else(|| "none".to_string());
-                                    status_msg = Some(format!("File not found — abf: {}  src: {}", abf, src));
+                                    status_msg = Some(format!("File not found — md: {}  src: {}", md, src));
                                 }
                             }
                         }

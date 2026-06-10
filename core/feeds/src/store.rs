@@ -2,9 +2,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use abf::container::open_abf;
-use abf::AbfReader;
-
 use crate::domain::ArticleSummary;
 
 // ============================================================================
@@ -40,7 +37,7 @@ impl FeedStore {
     }
 
     pub fn article_path(&self, feed_slug: &str, article_slug: &str) -> PathBuf {
-        self.articles_dir(feed_slug).join(format!("{}.abf", article_slug))
+        self.articles_dir(feed_slug).join(format!("{}.md", article_slug))
     }
 
     // ── Article existence ────────────────────────────────────────────────────
@@ -79,7 +76,7 @@ impl FeedStore {
         {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("abf") {
+            if path.extension().and_then(|e| e.to_str()) != Some("md") {
                 continue;
             }
 
@@ -89,28 +86,22 @@ impl FeedStore {
                 .unwrap_or("")
                 .to_string();
 
-            let (title, published_at, article_id) = match open_abf(&path) {
-                Ok(handle) => {
-                    let manifest = handle.read_manifest();
-                    let title = manifest.book.title.clone();
-                    let published_at = manifest
-                        .format_data
-                        .rss
-                        .as_ref()
-                        .and_then(|r| r.toc.first())
-                        .map(|_| manifest.created_at.clone());
-                    let id = manifest.source.hash.clone();
-                    (title, published_at, id)
-                }
-                Err(_) => (article_slug.clone(), None, article_slug.clone()),
-            };
+            let title = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|content| {
+                    content
+                        .lines()
+                        .find(|l| l.starts_with("# "))
+                        .map(|l| l.trim_start_matches("# ").to_string())
+                })
+                .unwrap_or_else(|| article_slug.clone());
 
             summaries.push(ArticleSummary {
-                id: article_id,
+                id: article_slug.clone(),
                 slug: article_slug,
                 title,
-                published_at,
-                abf_path: path,
+                published_at: None,
+                md_path: path,
             });
         }
 
@@ -139,7 +130,7 @@ pub fn derive_article_slug(item: &crate::domain::ParsedItem) -> String {
 // Open an article for reading
 // ============================================================================
 
-pub fn open_article(path: &Path) -> Result<AbfReader> {
-    let handle = open_abf(path)?;
-    AbfReader::open(handle)
+pub fn open_article(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read article: {}", path.display()))
 }

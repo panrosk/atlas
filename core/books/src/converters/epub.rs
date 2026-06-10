@@ -7,8 +7,7 @@ use roxmltree::Document;
 use scraper::{Html, Selector};
 use shared::markdown::{HtmlToMarkdown, ToMarkdown};
 
-use abf::container::{AbfContent, sha256_hex};
-use abf::manifest::{AbfManifest, BookInfo, EpubFormatData, SourceInfo, SpineEntry, TocEntry};
+use super::BookContent;
 
 // ============================================================================
 // Internal OPF structures
@@ -19,8 +18,6 @@ struct OpfData {
     authors: Vec<String>,
     language: String,
     description: Option<String>,
-    uid: Option<String>,
-    epub_version: String,
     spine: Vec<String>,
 }
 
@@ -42,16 +39,14 @@ fn parse_opf(opf_xml: &str) -> Result<OpfData> {
     let doc = Document::parse(opf_xml).context("failed to parse OPF XML")?;
     let root = doc.root_element();
 
-    let epub_version = root.attribute("version").unwrap_or("2.0").to_string();
-
     let ns_dc = "http://purl.org/dc/elements/1.1/";
 
     let mut title = String::new();
     let mut authors = Vec::new();
     let mut language = String::new();
     let mut description = None;
-    let mut uid = None;
     let unique_id_attr = root.attribute("unique-identifier");
+    let mut _uid: Option<String> = None;
 
     for node in root.descendants() {
         if node.tag_name().namespace() == Some(ns_dc) {
@@ -80,8 +75,8 @@ fn parse_opf(opf_xml: &str) -> Result<OpfData> {
                 }
                 "identifier" => {
                     let id_attr = node.attribute("id");
-                    if uid.is_none() || id_attr == unique_id_attr {
-                        uid = node.text().map(|s| s.to_string());
+                    if _uid.is_none() || id_attr == unique_id_attr {
+                        _uid = node.text().map(|s| s.to_string());
                     }
                 }
                 _ => {}
@@ -118,8 +113,6 @@ fn parse_opf(opf_xml: &str) -> Result<OpfData> {
         authors,
         language: if language.is_empty() { "en".to_string() } else { language },
         description,
-        uid,
-        epub_version,
         spine,
     })
 }
@@ -163,13 +156,11 @@ fn parse_ncx_titles(ncx_xml: &str) -> NavTitle {
                             depth,
                         });
                     }
-                    // Recurse into nested navPoints
                     walk_nav_points(child, depth + 1, by_href);
                 }
             }
         }
 
-        // Find the navMap and walk from there
         let nav_map = doc
             .root_element()
             .descendants()
@@ -184,18 +175,15 @@ fn parse_nav_titles(nav_html: &str) -> NavTitle {
     let mut by_href: HashMap<String, NavEntry> = HashMap::new();
     let html = Html::parse_document(nav_html);
 
-    // Find the toc nav element
     let nav_sel =
         Selector::parse("nav[epub\\:type='toc']").unwrap_or(Selector::parse("nav").unwrap());
     if let Some(nav) = html.select(&nav_sel).next() {
-        // Walk the nested ol/li structure to extract depth
         let ol_sel = Selector::parse("ol").unwrap();
         if let Some(ol) = nav.select(&ol_sel).next() {
             walk_nav_ol(ol, 0, &mut by_href);
         }
     }
 
-    // Fallback: if no structured entries found, do a flat scan
     if by_href.is_empty() {
         if let Ok(sel) = Selector::parse("nav[epub\\:type='toc'] a, nav a") {
             for a in html.select(&sel) {
@@ -225,7 +213,6 @@ fn walk_nav_ol(
             if li.value().name() != "li" {
                 continue;
             }
-            // Extract the link from this li
             if let Some(a) = li.select(&a_sel).next() {
                 let href = a.value().attr("href").unwrap_or("").to_string();
                 let href = href.split('#').next().unwrap_or("").to_string();
@@ -234,7 +221,6 @@ fn walk_nav_ol(
                     by_href.entry(href).or_insert(NavEntry { title, depth });
                 }
             }
-            // Recurse into nested ol
             if let Some(nested_ol) = li.select(&nested_ol_sel).next() {
                 walk_nav_ol(nested_ol, depth + 1, by_href);
             }
@@ -351,19 +337,10 @@ fn extract_opf_path(container_xml: &str) -> Result<String> {
 }
 
 // ============================================================================
-// Public API — returns AbfContent
+// Public API — returns BookContent
 // ============================================================================
 
-pub fn convert_epub_to_abf_content(epub_path: &Path) -> Result<AbfContent> {
-    let source_bytes = std::fs::read(epub_path)
-        .with_context(|| format!("failed to read EPUB: {}", epub_path.display()))?;
-    let source_hash = sha256_hex(&source_bytes);
-    let source_filename = epub_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("original.epub")
-        .to_string();
-
+pub fn convert_epub_to_book_content(epub_path: &Path) -> Result<BookContent> {
     let file = std::fs::File::open(epub_path)
         .with_context(|| format!("failed to open EPUB: {}", epub_path.display()))?;
     let mut archive =
@@ -394,10 +371,7 @@ pub fn convert_epub_to_abf_content(epub_path: &Path) -> Result<AbfContent> {
 
     let nav_titles = find_nav_titles(&mut archive, &opf_dir);
 
-    let mut chapters: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut all_image_paths: Vec<String> = Vec::new();
-    let mut spine_entries: Vec<SpineEntry> = Vec::new();
-    let mut toc_entries: Vec<TocEntry> = Vec::new();
+    let mut chapters: Vec<String> = Vec::new();
 
     for (order, spine_href) in opf_data.spine.iter().enumerate() {
         let full_href = if opf_dir.is_empty() {
@@ -420,45 +394,12 @@ pub fn convert_epub_to_abf_content(epub_path: &Path) -> Result<AbfContent> {
         }
 
         let html_content = inline_footnotes(&html_content);
-        let img_paths = collect_image_paths(&html_content);
+        let _ = collect_image_paths(&html_content); // images not embedded in plain markdown
         let converter = HtmlToMarkdown::new();
         let mut md = converter.convert(&html_content).unwrap_or_default();
 
-        let spine_dir = Path::new(spine_href)
-            .parent()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let resolved_images: Vec<String> = img_paths
-            .into_iter()
-            .map(|img| {
-                if img.starts_with("http://")
-                    || img.starts_with("https://")
-                    || img.starts_with("data:")
-                {
-                    return img;
-                }
-                let rel = if spine_dir.is_empty() {
-                    img.clone()
-                } else {
-                    format!("{}/{}", spine_dir, img)
-                };
-                if opf_dir.is_empty() || rel.starts_with(&format!("{}/", opf_dir)) {
-                    rel
-                } else {
-                    format!("{}/{}", opf_dir, rel)
-                }
-            })
-            .collect();
-        all_image_paths.extend(resolved_images);
-
-        if !md.ends_with('\n') {
-            md.push('\n');
-        }
-
-        let filename = format!("content/ch-{:03}.md", order);
         let nav_entry = nav_titles.by_href.get(spine_href.as_str());
 
-        // Only prepend a heading for items that are in the NCX/nav TOC
         if let Some(entry) = &nav_entry {
             let depth = entry.depth;
             let heading_level = depth + 1;
@@ -472,82 +413,19 @@ pub fn convert_epub_to_abf_content(epub_path: &Path) -> Result<AbfContent> {
             }
         }
 
-        // Every spine item gets a spine entry (for sequential reading)
-        spine_entries.push(SpineEntry {
-            id: format!("ch-{:03}", order),
-            file: filename.clone(),
-            spine_order: order,
-        });
-
-        // Only add to TOC if the spine item has a corresponding NCX/nav entry.
-        // Spine-only items (metadata pages, decorative title pages, etc.) are still
-        // emitted as chapter files but don't appear in the navigable TOC.
-        if let Some(entry) = &nav_entry {
-            toc_entries.push(TocEntry {
-                id: format!("ch-{:03}", order),
-                title: entry.title.clone(),
-                file: filename.clone(),
-                spine_order: order,
-                depth: entry.depth,
-            });
+        if !md.ends_with('\n') {
+            md.push('\n');
         }
 
-        chapters.push((filename, md.into_bytes()));
+        let _ = order; // order implicit from Vec position
+        chapters.push(md);
     }
 
-    // Collect image assets from EPUB zip (deduplicated)
-    let mut assets: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut seen_assets: std::collections::HashSet<String> = std::collections::HashSet::new();
-    if !all_image_paths.is_empty() {
-        let epub_file = std::fs::File::open(epub_path)?;
-        let mut epub_zip = zip::ZipArchive::new(epub_file)?;
-        for img_path in &all_image_paths {
-            let normalized = img_path.replace('\\', "/");
-            if normalized.starts_with("http") || normalized.starts_with("data:") {
-                continue;
-            }
-            if let Ok(mut entry) = epub_zip.by_name(&normalized) {
-                let asset_name = Path::new(&normalized)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(&normalized);
-                let dest = format!("source/assets/{}", asset_name);
-                if seen_assets.insert(dest.clone()) {
-                    let mut buf = Vec::new();
-                    entry.read_to_end(&mut buf)?;
-                    assets.push((dest, buf));
-                }
-            }
-        }
-    }
-
-    let book_info = BookInfo {
+    Ok(BookContent {
         title: opf_data.title,
         authors: opf_data.authors,
         language: opf_data.language,
         description: opf_data.description,
-    };
-
-    let epub_format_data = EpubFormatData {
-        uid: opf_data.uid,
-        epub_version: opf_data.epub_version,
-        spine: spine_entries,
-        toc: toc_entries,
-    };
-
-    let source_info = SourceInfo {
-        format: "epub".to_string(),
-        filename: source_filename,
-        hash: source_hash,
-        size_bytes: source_bytes.len() as u64,
-    };
-
-    let manifest = AbfManifest::new_epub(source_info.clone(), book_info, epub_format_data);
-
-    Ok(AbfContent {
-        manifest,
         chapters,
-        source_bytes: Some(source_bytes),
-        assets,
     })
 }

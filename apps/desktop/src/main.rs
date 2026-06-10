@@ -347,7 +347,7 @@ impl AtlasState {
                         FeedsMessage::ArticleSelected(i) => {
                             let index = *i;
                             if let Some(article) = atlas.feeds.articles.get(index) {
-                                let path = article.abf_path.clone();
+                                let path = article.md_path.clone();
                                 let article_title = article.title.clone();
                                 let slug = atlas.feeds.active_source.clone().unwrap_or_default();
                                 let article_id = article.id.clone();
@@ -402,7 +402,7 @@ impl AtlasState {
             }
             Message::ArticleWindowOpened(id, path, title) => {
                 if let Self::Ready(atlas) = self {
-                    match Reader::open_abf(path, title.clone(), None) {
+                    match Reader::open_markdown(path, title.clone()) {
                         Ok(reader) => {
                             atlas.readers.insert(id, (title, reader));
                         }

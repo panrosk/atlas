@@ -18,6 +18,5 @@ shared = { path = "../../core/shared" }
 books = { path = "../../core/books" }
 feeds = { path = "../../core/feeds" }
 futures = "0.3"
-abf = { path = "../../core/abf" }
 uuid = { workspace = true }
 chrono = { workspace = true }

@@ -18,8 +18,6 @@ use ::feeds::init_database as init_feeds_database;
 use ::highlights::repository::init::init_database as init_highlights_database;
 use datasources::repository::init::init_database as init_datasources_database;
 
-pub mod ai;
-pub mod annotations;
 pub mod bookmarks;
 pub mod books;
 pub mod collections;

@@ -640,7 +640,7 @@ mod tests {
                 file_path: None,
                 file_size: None,
                 file_hash: None,
-                abf_package_path: None,
+                md_package_path: None,
                 custom_fields: HashMap::new(),
             },
             collections: vec![],

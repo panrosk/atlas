@@ -1,4 +1,3 @@
-use abf::container::open_abf;
 use clap::{Arg, ArgMatches, Command};
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
@@ -337,10 +336,7 @@ impl FeedReaderState {
 
     fn open_article_content(&mut self, index: usize) -> anyhow::Result<()> {
         let article = &self.articles[index];
-        let handle = open_abf(&article.abf_path)?;
-        let mut abf = abf::AbfReader::open(handle)?;
-        abf.set_viewport(10000, 10000);
-        let content = abf.chapter_content().unwrap_or_default();
+        let content = feeds::open_article(&article.md_path)?;
 
         let article_id = article.id.clone();
         let article_title = article.title.clone();

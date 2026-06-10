@@ -46,7 +46,7 @@ pub struct Bookmark {
     pub saved_at: String,
     pub read_at: Option<String>,
     pub fetch_status: FetchStatus,
-    pub abf_path: Option<String>,
+    pub md_path: Option<String>,
     pub tags: Vec<String>,
     pub note: Option<String>,
 }
@@ -65,7 +65,7 @@ impl Bookmark {
             saved_at: Utc::now().to_rfc3339(),
             read_at: None,
             fetch_status: FetchStatus::Pending,
-            abf_path: None,
+            md_path: None,
             tags: vec![],
             note: None,
         }

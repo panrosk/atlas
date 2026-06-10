@@ -3,8 +3,7 @@ use chrono::Utc;
 use std::path::PathBuf;
 use uuid::Uuid;
 
-use abf::container::{create_abf_from_content, open_abf};
-use crate::converters::epub::convert_epub_to_abf_content;
+use crate::converters::epub::convert_epub_to_book_content;
 use crate::domain::book::{Book, BookFormat, BookId, BookMetadata, ReadStatus, ReadingProgress};
 use crate::repository::{BookRepository, FileRepository};
 
@@ -85,56 +84,44 @@ impl<R: BookRepository, F: FileRepository> BookService<R, F> {
     }
 
     // ========================================================================
-    // EPUB to ABF Conversion
+    // EPUB to Markdown Conversion
     // ========================================================================
 
-    /// Convert an EPUB file to ABF format (as working copy or permanent)
-    ///
-    /// Two modes:
-    /// - `as_working_copy = true`: Keeps original EPUB, creates ABF in cache
-    /// - `as_working_copy = false`: Converts and saves as ABF permanently
-    ///
-    /// Returns (abf_path, enhanced_metadata_from_epub)
-    async fn convert_epub_to_abf(
+    /// Convert an EPUB file to a markdown file.
+    /// Returns (md_path, enhanced_metadata_from_epub)
+    async fn convert_epub_to_md(
         &self,
         epub_path: &PathBuf,
         title: &str,
         existing_metadata: BookMetadata,
-        as_working_copy: bool,
     ) -> Result<(PathBuf, BookMetadata)> {
-        // Determine where to save based on mode
-        let abf_dir = if as_working_copy {
-            self.file_repository.books_dir().join(".abf-cache")
-        } else {
-            self.file_repository.books_dir().to_path_buf()
-        };
-
-        std::fs::create_dir_all(&abf_dir).context("Failed to create ABF directory")?;
+        let md_dir = self.file_repository.books_dir().join(".md-cache");
+        std::fs::create_dir_all(&md_dir).context("Failed to create markdown cache directory")?;
 
         let stem = epub_path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("book");
-        let abf_dest = abf_dir.join(format!("{}.abf", stem));
-        let content = convert_epub_to_abf_content(epub_path).context("Failed to convert EPUB to ABF content")?;
-        let abf_path = create_abf_from_content(content, &abf_dest).context("Failed to write ABF")?;
+        let md_dest = md_dir.join(format!("{}.md", stem));
 
-        // Enhance metadata from the manifest written
+        let content = convert_epub_to_book_content(epub_path)
+            .context("Failed to convert EPUB")?;
+
         let mut enhanced_metadata = existing_metadata;
-        if let Ok(handle) = open_abf(&abf_path) {
-            let manifest = handle.read_manifest();
-            if enhanced_metadata.language.is_none() {
-                enhanced_metadata.language = Some(manifest.book.language.clone());
-            }
-            if enhanced_metadata.description.is_none() {
-                enhanced_metadata.description = manifest.book.description.clone();
-            }
+        if enhanced_metadata.language.is_none() {
+            enhanced_metadata.language = Some(content.language.clone());
+        }
+        if enhanced_metadata.description.is_none() {
+            enhanced_metadata.description = content.description.clone();
         }
 
-        enhanced_metadata.abf_package_path = Some(abf_path.clone());
-        let _ = title; // title comes from user input, not overridden here
+        std::fs::write(&md_dest, content.to_markdown())
+            .context("Failed to write markdown file")?;
 
-        Ok((abf_path, enhanced_metadata))
+        enhanced_metadata.md_package_path = Some(md_dest.clone());
+        let _ = title;
+
+        Ok((md_dest, enhanced_metadata))
     }
 
     // ========================================================================
@@ -196,24 +183,11 @@ impl<R: BookRepository, F: FileRepository> BookService<R, F> {
                 book.metadata.file_path = existing_book.metadata.file_path;
                 book.metadata.file_hash = Some(hash);
                 book.metadata.file_size = existing_book.metadata.file_size;
-                book.metadata.abf_package_path = existing_book.metadata.abf_package_path;
+                book.metadata.md_package_path = existing_book.metadata.md_package_path;
             } else {
                 match input.format {
-                    BookFormat::ABF => {
-                        // Direct ABF import: save ABF file, both paths point to same location
-                        let (dest_path, file_hash, size) = self
-                            .file_repository
-                            .save_book_file(source_path, &input.title, &input.format)
-                            .await
-                            .context("Failed to save ABF file to Atlas directory")?;
-
-                        book.metadata.file_path = Some(dest_path.clone());
-                        book.metadata.abf_package_path = Some(dest_path);
-                        book.metadata.file_hash = Some(file_hash);
-                        book.metadata.file_size = Some(size);
-                    }
                     BookFormat::EPUB => {
-                        // EPUB import: keep original EPUB + generate ABF working copy
+                        // EPUB import: keep original EPUB + generate markdown working copy
                         let (dest_path, file_hash, size) = self
                             .file_repository
                             .save_book_file(source_path, &input.title, &input.format)
@@ -224,20 +198,12 @@ impl<R: BookRepository, F: FileRepository> BookService<R, F> {
                         book.metadata.file_hash = Some(file_hash);
                         book.metadata.file_size = Some(size);
 
-                        // Generate ABF working copy from the imported EPUB
-                        let (abf_path, enhanced_metadata) = self
-                            .convert_epub_to_abf(
-                                &dest_path,
-                                &input.title,
-                                book.metadata.clone(),
-                                true, // as_working_copy = true
-                            )
+                        let (md_path, enhanced_metadata) = self
+                            .convert_epub_to_md(&dest_path, &input.title, book.metadata.clone())
                             .await?;
 
-                        // Apply enhanced metadata (publisher, language, description from EPUB)
                         book.metadata = enhanced_metadata;
-                        book.metadata.abf_package_path = Some(abf_path);
-                        // Restore file info since convert_epub_to_abf doesn't preserve it
+                        book.metadata.md_package_path = Some(md_path);
                         book.metadata.file_path = Some(dest_path);
                         book.metadata.file_hash = Some(hash);
                         book.metadata.file_size = Some(size);
@@ -750,7 +716,7 @@ mod tests {
                 file_path: None,
                 file_size: None,
                 file_hash: None,
-                abf_package_path: None,
+                md_package_path: None,
                 custom_fields: Default::default(),
             },
             collections: vec![],

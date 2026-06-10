@@ -3,19 +3,9 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use lopdf::Document;
 
-use abf::container::{AbfContent, sha256_hex};
-use abf::manifest::{AbfManifest, BookInfo, PdfFormatData, SourceInfo, TocEntry};
+use super::BookContent;
 
-pub fn convert_pdf_to_abf_content(pdf_path: &Path) -> Result<AbfContent> {
-    let source_bytes = std::fs::read(pdf_path)
-        .with_context(|| format!("failed to read PDF: {}", pdf_path.display()))?;
-    let source_hash = sha256_hex(&source_bytes);
-    let source_filename = pdf_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("original.pdf")
-        .to_string();
-
+pub fn convert_pdf_to_book_content(pdf_path: &Path) -> Result<BookContent> {
     let doc = Document::load(pdf_path)
         .with_context(|| format!("failed to load PDF: {}", pdf_path.display()))?;
 
@@ -23,54 +13,21 @@ pub fn convert_pdf_to_abf_content(pdf_path: &Path) -> Result<AbfContent> {
         anyhow::bail!("PDF is encrypted or password-protected. Cannot convert.");
     }
 
-    let page_count = doc.get_pages().len();
-    let book_info = extract_book_info(&doc, pdf_path);
+    let (title, authors, language) = extract_book_info(&doc, pdf_path);
 
-    let mut chapters: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut toc_entries: Vec<TocEntry> = Vec::new();
+    let mut chapters: Vec<String> = Vec::new();
 
     let pages = doc.get_pages();
     let pages_vec: Vec<_> = pages.iter().collect();
-    for (order, (_page_num, obj_ref)) in pages_vec.iter().enumerate() {
+    for (_order, (_page_num, obj_ref)) in pages_vec.iter().enumerate() {
         let text = extract_page_text(&doc, **obj_ref).unwrap_or_default();
-
-        let filename = format!("content/ch-{:03}.md", order);
-        let title = format!("Page {}", order + 1);
-
-        toc_entries.push(TocEntry {
-            id: format!("ch-{:03}", order),
-            title,
-            file: filename.clone(),
-            spine_order: order,
-            depth: 0,
-        });
-
-        chapters.push((filename, text.into_bytes()));
+        chapters.push(text);
     }
 
-    let pdf_data = PdfFormatData {
-        page_count,
-        toc: toc_entries,
-    };
-
-    let source_info = SourceInfo {
-        format: "pdf".to_string(),
-        filename: source_filename,
-        hash: source_hash,
-        size_bytes: source_bytes.len() as u64,
-    };
-
-    let manifest = AbfManifest::new_pdf(source_info, book_info, pdf_data);
-
-    Ok(AbfContent {
-        manifest,
-        chapters,
-        source_bytes: Some(source_bytes),
-        assets: vec![],
-    })
+    Ok(BookContent { title, authors, language, description: None, chapters })
 }
 
-fn extract_book_info(doc: &Document, pdf_path: &Path) -> BookInfo {
+fn extract_book_info(doc: &Document, pdf_path: &Path) -> (String, Vec<String>, String) {
     let mut title = None;
     let mut authors = Vec::new();
 
@@ -99,12 +56,7 @@ fn extract_book_info(doc: &Document, pdf_path: &Path) -> BookInfo {
             .to_string()
     });
 
-    BookInfo {
-        title,
-        authors,
-        language: "en".to_string(),
-        description: None,
-    }
+    (title, authors, "en".to_string())
 }
 
 fn extract_page_text(doc: &Document, obj_ref: (u32, u16)) -> Result<String> {
@@ -238,9 +190,9 @@ mod tests {
         use std::path::PathBuf;
         let path = PathBuf::from("/some/path/My Book Title.pdf");
         let doc = Document::new();
-        let book_info = extract_book_info(&doc, &path);
-        assert_eq!(book_info.title, "My Book Title");
-        assert_eq!(book_info.authors, Vec::<String>::new());
-        assert_eq!(book_info.language, "en");
+        let (title, authors, language) = extract_book_info(&doc, &path);
+        assert_eq!(title, "My Book Title");
+        assert_eq!(authors, Vec::<String>::new());
+        assert_eq!(language, "en");
     }
 }
