@@ -4,3 +4,4 @@ samples/
 .DS_Store
 fixtures/
 apps/atlas-tauri/src-tauri/gen/
+apps/desktop/
